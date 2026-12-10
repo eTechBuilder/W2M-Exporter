@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.0.2
+ * Version: 2.0.3
  * Author: eTech Builder
  * Author URI: https://etechbuilder.com/
  * Text Domain: mukhlesur-exporter
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.0.2' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.0.3' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );

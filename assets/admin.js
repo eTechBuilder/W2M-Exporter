@@ -1,5 +1,79 @@
 jQuery(document).ready(function($) {
 
+    // --- Export Running State, Leave Warning & Background Keep-Alive ---
+    let isExportRunning = false;
+    let keepAliveWorker = null;
+    let keepAliveLockResolver = null;
+
+    function setExportRunning(running) {
+        isExportRunning = running;
+        if (running) {
+            // 1. Inline Web Worker ping prevents browser tab throttling in background
+            if (!keepAliveWorker && typeof Worker !== 'undefined' && typeof Blob !== 'undefined') {
+                try {
+                    const blob = new Blob(['setInterval(function(){ postMessage(1); }, 15000);'], { type: 'application/javascript' });
+                    keepAliveWorker = new Worker(URL.createObjectURL(blob));
+                } catch (e) {}
+            }
+            // 2. Web Locks API prevents Chrome/Edge Memory Saver from discarding the tab
+            if (!keepAliveLockResolver && navigator.locks && navigator.locks.request) {
+                try {
+                    navigator.locks.request('w2m_export_keepalive', function() {
+                        return new Promise(function(resolve) {
+                            keepAliveLockResolver = resolve;
+                        });
+                    }).catch(function() {});
+                } catch (e) {}
+            }
+        } else {
+            if (keepAliveWorker) {
+                keepAliveWorker.terminate();
+                keepAliveWorker = null;
+            }
+            if (keepAliveLockResolver) {
+                keepAliveLockResolver();
+                keepAliveLockResolver = null;
+            }
+        }
+    }
+
+    $(window).on('beforeunload', function(e) {
+        if (isExportRunning) {
+            e.preventDefault();
+            e.returnValue = '';
+            return '';
+        }
+    });
+
+    function getMediaProgressKey(batchId, filterType, filterVal) {
+        return `${batchId || 'default'}::${filterType}::${String(filterVal)}`;
+    }
+
+    function saveMediaProgress(batchId, filterType, filterVal, offset, total) {
+        try {
+            let map = JSON.parse(localStorage.getItem('mukhlesur_media_progress') || '{}');
+            map[getMediaProgressKey(batchId, filterType, filterVal)] = { offset: offset, total: total };
+            localStorage.setItem('mukhlesur_media_progress', JSON.stringify(map));
+        } catch (e) {}
+    }
+
+    function getMediaProgress(batchId, filterType, filterVal) {
+        try {
+            let map = JSON.parse(localStorage.getItem('mukhlesur_media_progress') || '{}');
+            return map[getMediaProgressKey(batchId, filterType, filterVal)] || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function clearMediaProgress(batchId, filterType, filterVal) {
+        try {
+            let map = JSON.parse(localStorage.getItem('mukhlesur_media_progress') || '{}');
+            delete map[getMediaProgressKey(batchId, filterType, filterVal)];
+            localStorage.setItem('mukhlesur_media_progress', JSON.stringify(map));
+        } catch (e) {}
+    }
+
     // --- State Persistence & Modal ---
     function loadState() {
         let state = localStorage.getItem('mukhlesur_export_state');
@@ -385,6 +459,10 @@ jQuery(document).ready(function($) {
         }
 
         data.forEach(function(item) {
+            let state = JSON.parse(localStorage.getItem('mukhlesur_export_state') || '{}');
+            let savedProg = !item.is_zipped ? getMediaProgress(state.batch_id, filter, item.value) : null;
+            let hasResume = savedProg && savedProg.offset > 0 && savedProg.offset < item.count;
+
             html += '<div class="media-list-item">';
             
             // Left Column
@@ -403,6 +481,8 @@ jQuery(document).ready(function($) {
             // Secondary Status Text
             if (item.is_zipped) {
                 html += '<div class="media-status-text" id="media-prog-text-' + item.value + '" style="display:block; color:#00a32a;">' + item.count + ' / ' + item.count + ' | Media Zipped ✅</div>';
+            } else if (hasResume) {
+                html += '<div class="media-status-text" id="media-prog-text-' + item.value + '" style="display:block; color:#dba617;">' + savedProg.offset + ' / ' + item.count + ' | Paused (Ready to Resume)</div>';
             } else {
                 html += '<div class="media-status-text" id="media-prog-text-' + item.value + '">0 / ' + item.count + ' | Processing...</div>';
             }
@@ -424,6 +504,8 @@ jQuery(document).ready(function($) {
                 
                 html += `<button class="button btn-delete-zip" data-folder="${targetF}" style="color: #d63638; border-color: #d63638; margin-left:10px;">Delete 🗑️</button>`;
                 html += '</div>';
+            } else if (hasResume) {
+                html += '<button class="button button-primary btn-compress-download" data-filter="' + filter + '" data-val="' + item.value + '" data-resume-offset="' + savedProg.offset + '">Resume Media (' + savedProg.offset + '/' + item.count + ') ⟳</button>';
             } else {
                 html += '<button class="button button-primary btn-compress-download" data-filter="' + filter + '" data-val="' + item.value + '">Compress Media</button>';
             }
@@ -431,7 +513,7 @@ jQuery(document).ready(function($) {
             html += '</div>';
             
             // Modern Bottom Progress Line
-            let progWidth = item.is_zipped ? '100%' : '0%';
+            let progWidth = item.is_zipped ? '100%' : (hasResume && item.count > 0 ? ((savedProg.offset / item.count) * 100) + '%' : '0%');
             html += '<div class="media-bottom-progress" id="media-prog-bar-' + item.value + '" style="width: ' + progWidth + ';"></div>';
             
             html += '</div>';
@@ -444,12 +526,14 @@ jQuery(document).ready(function($) {
             let btn = $(this);
             let filterType = btn.data('filter');
             let filterVal = String(btn.attr('data-val') || '');
-            startMediaProcess(btn, filterType, filterVal);
+            let resumeOffset = parseInt(btn.attr('data-resume-offset') || '0', 10) || 0;
+            startMediaProcess(btn, filterType, filterVal, resumeOffset);
         });
     }
 
-    function startMediaProcess(btn, filterType, filterVal) {
+    function startMediaProcess(btn, filterType, filterVal, startOffset = 0) {
         btn.prop('disabled', true).text('Processing...');
+        setExportRunning(true);
         
         let progText = $('#media-prog-text-' + filterVal);
         progText.show();
@@ -464,7 +548,7 @@ jQuery(document).ready(function($) {
             filterVal: filterVal
         };
 
-        doMediaChunk(0, config, btn, filterVal);
+        doMediaChunk(startOffset, config, btn, filterVal);
     }
 
     function doMediaChunk(offset, config, btn, progId) {
@@ -489,8 +573,10 @@ jQuery(document).ready(function($) {
                 $('#media-prog-bar-' + progId).css('width', percent + '%');
 
                 if (!data.is_done) {
+                    saveMediaProgress(config.batch_id, config.filterType, config.filterVal, data.processed, data.total);
                     doMediaChunk(data.processed, config, btn, progId);
                 } else {
+                    clearMediaProgress(config.batch_id, config.filterType, config.filterVal);
                     $('#media-prog-text-' + progId).text(data.total + ' / ' + data.total + ' | Zipping...').css('color', '#f0b849');
                     // Automatically generate zip for this specific media folder
                     let filterValStr = String(config.filterVal || '');
@@ -499,13 +585,15 @@ jQuery(document).ready(function($) {
                     generateZipForSection(targetFolder, $('#media-prog-text-' + progId), btn, 'Media');
                 }
             } else {
+                setExportRunning(false);
                 alert('Media Error: ' + response.data);
                 btn.prop('disabled', false).text('Compress Media');
                 reportFailure(config.batch_id, (config.filterType === 'all' ? 'media' : 'media/' + String(config.filterVal || '').replace(/-/g, '/')), response.data);
             }
         }).fail(function(jqXHR, textStatus, errorThrown) {
+            setExportRunning(false);
             alert('Media Server Error');
-            btn.prop('disabled', false).text('Compress Media');
+            btn.prop('disabled', false).text('Resume Media ⟳');
             reportFailure(config.batch_id, (config.filterType === 'all' ? 'media' : 'media/' + String(config.filterVal || '').replace(/-/g, '/')), textStatus + ': ' + errorThrown);
         });
     }
@@ -531,6 +619,7 @@ jQuery(document).ready(function($) {
         }
 
         btn.prop('disabled', true).text('Processing...');
+        setExportRunning(true);
         $('#progress-combined-container').show();
         $('#status-combined').text('Starting...').css('color', 'black');
 
@@ -585,11 +674,13 @@ jQuery(document).ready(function($) {
                     onComplete();
                 }
             } else {
+                setExportRunning(false);
                 alert('Posts Error: ' + response.data);
                 btn.prop('disabled', false).text('🚀 Start Export & Compress');
                 reportFailure(config.batch_id, 'posts', response.data);
             }
         }).fail(function(jqXHR, textStatus, errorThrown) {
+            setExportRunning(false);
             alert('Posts Server Error');
             btn.prop('disabled', false).text('🚀 Start Export & Compress');
             reportFailure(config.batch_id, 'posts', textStatus + ': ' + errorThrown);
@@ -650,11 +741,13 @@ jQuery(document).ready(function($) {
                     exportDbChunked(dbTables, config, btn, currentTableIndex + 1, 0);
                 }
             } else {
+                setExportRunning(false);
                 alert('DB Error: ' + response.data);
                 btn.prop('disabled', false).text('🚀 Start Export & Compress');
                 reportFailure(config.batch_id, 'db', response.data);
             }
         }).fail(function(jqXHR, textStatus, errorThrown) {
+            setExportRunning(false);
             alert('DB Server Error');
             btn.prop('disabled', false).text('🚀 Start Export & Compress');
             reportFailure(config.batch_id, 'db', textStatus + ': ' + errorThrown);
@@ -737,6 +830,7 @@ jQuery(document).ready(function($) {
         }
         
         processSequence.done(function() {
+            setExportRunning(false);
             if (!htmlRef.val) {
                 btn.prop('disabled', false).text('🚀 Start Export & Compress');
                 $('#status-combined').text('No matching records found to export ⚠️').css('color', '#dba617');
@@ -747,6 +841,7 @@ jQuery(document).ready(function($) {
             $('#status-combined').text('Data Zipped ✅').css('color', '#00a32a');
             $('#download-area-combined').html(htmlRef.val);
         }).fail(function() {
+            setExportRunning(false);
             alert('ZIP Error occurred');
             btn.prop('disabled', false).text('🚀 Start Export & Compress');
             $('#status-combined').text('Zipping Failed ❌').css('color', 'red');
@@ -761,6 +856,7 @@ jQuery(document).ready(function($) {
         let def = $.Deferred();
         
         generateZipChunked(targetFolder, config, state, def, htmlRef).done(function() {
+            setExportRunning(false);
             btnElement.text('Ready ✅').hide();
             
             let downloadAreaId = 'download-area-' + targetFolder.replace(/[^a-zA-Z0-9]/g, '-');
@@ -784,6 +880,7 @@ jQuery(document).ready(function($) {
                 containerElement.append(html);
             }
         }).fail(function() {
+            setExportRunning(false);
             alert('ZIP Error for ' + sectionName);
             btnElement.prop('disabled', false).text('Retry ' + sectionName);
             containerElement.find('.status').text('Zipping Failed ❌').css('color', 'red');
@@ -860,6 +957,7 @@ jQuery(document).ready(function($) {
             btn.prop('disabled', false).text('Clean Staging Files 🧹');
             if (res.success) {
                 localStorage.removeItem('mukhlesur_export_state');
+                localStorage.removeItem('mukhlesur_media_progress');
                 alert('Staging files cleaned! (' + (res.data?.deleted_files || 0) + ' files removed)');
                 location.reload();
             } else {
