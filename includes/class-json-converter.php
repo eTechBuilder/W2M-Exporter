@@ -218,9 +218,30 @@ class Mukhlesur_JSON_Converter {
                 $featured_image_caption = $thumb_captions[$pm['_thumbnail_id']] ?? '';
             }
             
-            // SEO & Extra
-            $seo_title = trim((string)($pm['_yoast_wpseo_title'] ?? $pm['rank_math_title'] ?? $pm['_aioseo_title'] ?? ''));
-            $seo_desc = trim((string)($pm['_yoast_wpseo_metadesc'] ?? $pm['rank_math_description'] ?? $pm['_aioseo_description'] ?? ''));
+            // SEO & Extra (resolve common Yoast / RankMath template variables)
+            $site_name = get_bloginfo('name');
+            $site_desc = get_bloginfo('description');
+            $resolve_seo_vars = function( $val ) use ( $p, $site_name, $site_desc ) {
+                if ( $val === '' || ( strpos( $val, '%' ) === false ) ) return $val;
+                $replacements = array(
+                    '%%title%%'       => $p->post_title,
+                    '%title%'         => $p->post_title,
+                    '%%sitename%%'    => $site_name,
+                    '%sitename%'      => $site_name,
+                    '%%sitedesc%%'    => $site_desc,
+                    '%sitedesc%'      => $site_desc,
+                    '%%sep%%'         => '-',
+                    '%sep%'           => '-',
+                    '%%page%%'        => '',
+                    '%page%'          => '',
+                    '%%currentyear%%' => gmdate('Y'),
+                    '%currentyear%'   => gmdate('Y'),
+                );
+                return trim( preg_replace( '/\s+/', ' ', strtr( $val, $replacements ) ) );
+            };
+
+            $seo_title = $resolve_seo_vars( trim((string)($pm['_yoast_wpseo_title'] ?? $pm['rank_math_title'] ?? $pm['_aioseo_title'] ?? '')) );
+            $seo_desc = $resolve_seo_vars( trim((string)($pm['_yoast_wpseo_metadesc'] ?? $pm['rank_math_description'] ?? $pm['_aioseo_description'] ?? '')) );
             $focus_keyword = trim((string)($pm['_yoast_wpseo_focuskw'] ?? $pm['rank_math_focus_keyword'] ?? $pm['_aioseo_keyphrases'] ?? ''));
             $seo_canonical_url = trim((string)($pm['_yoast_wpseo_canonical'] ?? $pm['rank_math_canonical_url'] ?? $pm['_aioseo_canonical_url'] ?? ''));
 

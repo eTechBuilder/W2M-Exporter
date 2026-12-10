@@ -642,18 +642,43 @@ jQuery(document).ready(function($) {
             batchSize: 50 // Fixed safe batch for posts
         };
 
-        // Workflow: Posts -> DB -> Zips
-        let processPosts = tables.includes('posts');
-        
-        if (processPosts) {
-            $('#status-combined').text('Step 1/3: Converting Posts to TipTap JSON & Meta...');
-            startPostsChunking(0, config, btn, function() {
-                // Done posts, now check DB
+        let needsMediaMap = tables.includes('posts') || tables.includes('media');
+        let runCombinedExport = function() {
+            // Workflow: Posts -> DB -> Zips
+            let processPosts = tables.includes('posts');
+            
+            if (processPosts) {
+                $('#status-combined').text('Step 1/3: Converting Posts to TipTap JSON & Meta...');
+                startPostsChunking(0, config, btn, function() {
+                    // Done posts, now check DB
+                    doDbExportAndZip(config, btn);
+                });
+            } else {
+                $('#status-combined').text('Step 1/2: Preparing Database...');
                 doDbExportAndZip(config, btn);
+            }
+        };
+
+        if (needsMediaMap) {
+            $.post(mukhlesur_ajax.ajax_url, {
+                action: 'mukhlesur_check_media_map',
+                nonce: mukhlesur_ajax.nonce,
+                batch_id: state.batch_id
+            }, function(res) {
+                if (res.success && res.data && !res.data.has_media_map) {
+                    if (!confirm("⚠️ Media Files have not been compressed/processed for this batch yet.\n\nIf you continue now, image URLs in Posts and Media Meta will remain as original WordPress URLs instead of WebP/AVIF paths.\n\nDo you want to continue anyway?")) {
+                        setExportRunning(false);
+                        btn.prop('disabled', false).text('🚀 Start Export & Compress');
+                        $('#progress-combined-container').hide();
+                        return;
+                    }
+                }
+                runCombinedExport();
+            }).fail(function() {
+                runCombinedExport();
             });
         } else {
-            $('#status-combined').text('Step 1/2: Preparing Database...');
-            doDbExportAndZip(config, btn);
+            runCombinedExport();
         }
     });
 

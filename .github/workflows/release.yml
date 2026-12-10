@@ -17,7 +17,7 @@ jobs:
       - name: Package clean plugin ZIP
         run: |
           mkdir -p dist/w2m-exporter
-          cp mukhlesur-exporter.php dist/w2m-exporter/
+          cp mukhlesur-exporter.php uninstall.php dist/w2m-exporter/
           cp -r includes assets dist/w2m-exporter/
           cd dist
           zip -r ../w2m-exporter.zip w2m-exporter/

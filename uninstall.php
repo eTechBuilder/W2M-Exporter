@@ -1,0 +1,41 @@
+<?php
+/**
+ * Uninstall handler for W2M Exporter.
+ * Removes temporary staging directories, scheduled cron events, and update transients.
+ */
+if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+    exit;
+}
+
+// Clear scheduled cleanup cron
+wp_clear_scheduled_hook( 'mukhlesur_cleanup_cron' );
+
+// Delete GitHub updater transients
+global $wpdb;
+$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_mukhlesur_gh_upd_%' OR option_name LIKE '_transient_timeout_mukhlesur_gh_upd_%'" );
+
+// Helper to recursively remove a directory
+$mukhlesur_rmdir = function( $dir ) {
+    if ( ! file_exists( $dir ) ) {
+        return;
+    }
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator( $dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ( $it as $file ) {
+        $path = $file->getRealPath();
+        if ( $file->isDir() ) {
+            @rmdir( $path );
+        } else {
+            @unlink( $path );
+        }
+    }
+    @rmdir( $dir );
+};
+
+$upload_dir = wp_upload_dir();
+if ( ! empty( $upload_dir['basedir'] ) ) {
+    $mukhlesur_rmdir( $upload_dir['basedir'] . '/mukhlesur_export' );
+}
+$mukhlesur_rmdir( WP_CONTENT_DIR . '/mukhlesur_private_exports' );

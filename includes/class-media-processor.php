@@ -82,7 +82,7 @@ class Mukhlesur_Media_Processor {
             
             if ( $file_path && file_exists( $file_path ) ) {
                 $file_info = pathinfo( $file_path );
-                $ext = strtolower( $file_info['extension'] );
+                $ext = isset( $file_info['extension'] ) ? strtolower( $file_info['extension'] ) : '';
                 $base_name = $file_info['filename'];
                 
                 // Mukhlesur Requirement: Append ID to prevent duplicates (Duplicate Image Prevention)
@@ -95,7 +95,7 @@ class Mukhlesur_Media_Processor {
                 } elseif ( $is_image && $this->compression === 'avif' ) {
                     $new_name .= '.avif';
                 } else {
-                    $new_name .= '.' . $ext;
+                    $new_name .= ( $ext !== '' ? '.' . $ext : '' );
                 }
                 
                 // Mukhlesur Requirement: YYYY/MM/DD structure

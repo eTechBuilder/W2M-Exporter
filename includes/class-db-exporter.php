@@ -164,11 +164,29 @@ class Mukhlesur_DB_Exporter {
                 }
             }
             
+            $site_name = get_bloginfo('name');
+            $site_desc = get_bloginfo('description');
             foreach ($terms as $t) {
                 $yoast_cat = isset($yoast_tax_meta[$t->taxonomy][$t->term_id]) ? $yoast_tax_meta[$t->taxonomy][$t->term_id] : array();
                 $rm_meta = isset($term_meta_map[$t->term_id]) ? $term_meta_map[$t->term_id] : array();
-                $seo_title = $rm_meta['rank_math_title'] ?? ($yoast_cat['wpseo_title'] ?? '');
-                $seo_desc = $rm_meta['rank_math_description'] ?? ($yoast_cat['wpseo_desc'] ?? ($t->description ?? ''));
+                $raw_seo_title = $rm_meta['rank_math_title'] ?? ($yoast_cat['wpseo_title'] ?? '');
+                $raw_seo_desc = $rm_meta['rank_math_description'] ?? ($yoast_cat['wpseo_desc'] ?? ($t->description ?? ''));
+                $seo_replacements = array(
+                    '%%term_title%%'  => $t->name,
+                    '%term%'          => $t->name,
+                    '%%title%%'       => $t->name,
+                    '%title%'         => $t->name,
+                    '%%sitename%%'    => $site_name,
+                    '%sitename%'      => $site_name,
+                    '%%sitedesc%%'    => $site_desc,
+                    '%sitedesc%'      => $site_desc,
+                    '%%sep%%'         => '-',
+                    '%sep%'           => '-',
+                    '%%page%%'        => '',
+                    '%page%'          => '',
+                );
+                $seo_title = ( strpos( $raw_seo_title, '%' ) !== false ) ? trim( preg_replace( '/\s+/', ' ', strtr( $raw_seo_title, $seo_replacements ) ) ) : $raw_seo_title;
+                $seo_desc = ( strpos( $raw_seo_desc, '%' ) !== false ) ? trim( preg_replace( '/\s+/', ' ', strtr( $raw_seo_desc, $seo_replacements ) ) ) : $raw_seo_desc;
 
                 $terms_data[] = array(
                     'wp_original_id' => $t->term_id,

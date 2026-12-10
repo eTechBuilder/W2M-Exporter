@@ -11,11 +11,15 @@ function mukhlesur_check_ajax_security() {
     }
 }
 
+// Private Manifest Path Helper
+function mukhlesur_get_private_batch_dir( $batch_id ) {
+    return WP_CONTENT_DIR . '/mukhlesur_private_exports/' . $batch_id;
+}
+
 // Centralized Manifest State Updater
 function mukhlesur_update_manifest_state($batch_id, $item_key, $status, $extra_data = array()) {
     if (empty($batch_id) || empty($item_key)) return;
-    $upload_dir = wp_upload_dir();
-    $manifest_path = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id . '/manifest.json';
+    $manifest_path = mukhlesur_get_private_batch_dir($batch_id) . '/manifest.json';
     if (file_exists($manifest_path)) {
         $manifest_data = json_decode(file_get_contents($manifest_path), true);
         if (is_array($manifest_data)) {
@@ -233,8 +237,7 @@ function mukhlesur_ajax_generate_zip() {
     
     if ( is_array($result) ) {
         // Manually read and deep-merge raw_files to prevent shallow overwrite and duplicates
-        $upload_dir = wp_upload_dir();
-        $manifest_path = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id . '/manifest.json';
+        $manifest_path = mukhlesur_get_private_batch_dir($batch_id) . '/manifest.json';
         $existing_raw_files = array();
         
         if (file_exists($manifest_path)) {
@@ -351,11 +354,15 @@ function mukhlesur_ajax_init_manifest() {
         wp_send_json_error( 'No batch ID' );
     }
     
-    $upload_dir = wp_upload_dir();
-    $batch_dir = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id;
+    $batch_dir = mukhlesur_get_private_batch_dir($batch_id);
     
     if ( ! file_exists( $batch_dir ) ) {
         wp_mkdir_p( $batch_dir );
+    }
+    if ( ! file_exists( $batch_dir . '/.htaccess' ) ) {
+        $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
+        file_put_contents( $batch_dir . '/.htaccess', $htaccess );
+        file_put_contents( $batch_dir . '/index.php', '<?php // Silence is golden' );
     }
     
     $manifest_path = $batch_dir . '/manifest.json';
@@ -384,26 +391,23 @@ add_action( 'wp_ajax_mukhlesur_get_batch_history', 'mukhlesur_ajax_get_batch_his
 function mukhlesur_ajax_get_batch_history() {
     mukhlesur_check_ajax_security();
     
-    $upload_dir = wp_upload_dir();
-    $export_dir = $upload_dir['basedir'] . '/mukhlesur_export';
-    
+    $private_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
     $history = array();
     
-    if ( file_exists( $export_dir ) ) {
-        $glob_dir = str_replace('\\', '/', $export_dir);
+    if ( file_exists( $private_dir ) ) {
+        $glob_dir = str_replace('\\', '/', $private_dir);
         $directories = glob( $glob_dir . '/*', GLOB_ONLYDIR );
         if ( $directories ) {
             foreach ( $directories as $dir ) {
                 $batch_id = basename( $dir );
+                if ( $batch_id === 'zips' ) continue;
                 $manifest_path = $dir . '/manifest.json';
+                if ( ! file_exists( $manifest_path ) ) continue;
                 
                 $date_str = date( 'Y-m-d H:i:s', filemtime( $dir ) );
-                
-                if ( file_exists( $manifest_path ) ) {
-                    $manifest = json_decode( file_get_contents( $manifest_path ), true );
-                    if ( isset( $manifest['created_at'] ) ) {
-                        $date_str = $manifest['created_at'];
-                    }
+                $manifest = json_decode( file_get_contents( $manifest_path ), true );
+                if ( isset( $manifest['created_at'] ) ) {
+                    $date_str = $manifest['created_at'];
                 }
                 
                 $history[] = array(
@@ -632,4 +636,19 @@ function mukhlesur_ajax_clean_all_staging() {
     }
 
     wp_send_json_success( array( 'deleted_files' => $deleted_files ) );
+}
+
+// 16. Check if media_map.json exists for batch before Content/DB export
+add_action( 'wp_ajax_mukhlesur_check_media_map', 'mukhlesur_ajax_check_media_map' );
+function mukhlesur_ajax_check_media_map() {
+    mukhlesur_check_ajax_security();
+
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : '';
+    if ( empty( $batch_id ) ) {
+        wp_send_json_success( array( 'has_media_map' => false ) );
+    }
+
+    $batch_dir = mukhlesur_get_private_batch_dir( $batch_id );
+    $has_map = file_exists( $batch_dir . '/media_map.json' ) || ! empty( glob( $batch_dir . '/media_map.pending.*.json' ) );
+    wp_send_json_success( array( 'has_media_map' => $has_map ) );
 }

@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.0.8
+ * Version: 2.0.9
  * Requires at least: 5.6
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.0.8' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.0.9' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
@@ -113,21 +113,19 @@ function mukhlesur_do_cleanup() {
         @rmdir($dir);
     };
 
-    if ( file_exists( $export_dir ) ) {
-        $directories = glob( $export_dir . '/*', GLOB_ONLYDIR );
+    $cleanup_dirs = array( $export_dir, $private_export_dir );
+    foreach ( $cleanup_dirs as $scan_dir ) {
+        if ( ! file_exists( $scan_dir ) ) continue;
+        $directories = glob( $scan_dir . '/*', GLOB_ONLYDIR );
         if ( $directories ) {
             foreach ( $directories as $dir ) {
+                $batch_id = basename($dir);
+                if ( $batch_id === 'zips' ) continue;
                 if ( $now - filemtime( $dir ) >= $seventy_two_hours ) {
-                    $batch_id = basename($dir);
-                    
-                    // 1. Delete manifest folder
                     $delete_dir($dir);
+                    $delete_dir($export_dir . '/' . $batch_id);
+                    $delete_dir($private_export_dir . '/' . $batch_id);
                     
-                    // 2. Delete massive private export data
-                    $private_batch_dir = $private_export_dir . '/' . $batch_id;
-                    $delete_dir($private_batch_dir);
-                    
-                    // 3. Delete ZIPS
                     $zips_dir = $private_export_dir . '/zips';
                     $glob_dir = str_replace('\\', '/', $zips_dir);
                     $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');

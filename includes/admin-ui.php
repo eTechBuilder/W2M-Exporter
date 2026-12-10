@@ -106,6 +106,9 @@ $mukhlesur_avif_supported = $mukhlesur_has_gd_avif || $mukhlesur_has_imagick_avi
 
             <div class="mukhlesur-card">
                 <h2>🗄️ Content & Database Export</h2>
+                <p class="description" style="background:#f0f6fc; border-left:3px solid #2271b1; padding:8px 12px; margin-bottom:12px;">
+                    💡 <strong>Tip:</strong> To automatically rewrite post image URLs to your compressed WebP/AVIF paths (<code>MUKHLESUR_MEDIA_TOKEN</code>), process the <strong>Media Files</strong> tab first before running Content &amp; Database Export.
+                </p>
                 <table class="form-table">
                     <tr>
                         <th scope="row"><label for="db_time_range">Export Mode</label></th>

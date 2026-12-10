@@ -91,6 +91,33 @@ class Mukhlesur_TipTap_Converter {
         
         return $clean_content;
     }
+
+    private static function trim_inline_nodes( $children ) {
+        while ( ! empty( $children ) && isset( $children[0]['type'] ) && $children[0]['type'] === 'text' ) {
+            $trimmed = ltrim( $children[0]['text'] );
+            if ( $trimmed === '' ) {
+                array_shift( $children );
+            } else {
+                $children[0]['text'] = $trimmed;
+                break;
+            }
+        }
+        while ( ! empty( $children ) ) {
+            $last_idx = count( $children ) - 1;
+            if ( isset( $children[ $last_idx ]['type'] ) && $children[ $last_idx ]['type'] === 'text' ) {
+                $trimmed = rtrim( $children[ $last_idx ]['text'] );
+                if ( $trimmed === '' ) {
+                    array_pop( $children );
+                } else {
+                    $children[ $last_idx ]['text'] = $trimmed;
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        return $children;
+    }
     
     private static function parse_node( $node, $active_marks = array(), $in_inline_context = false ) {
         $content = array();
@@ -127,7 +154,7 @@ class Mukhlesur_TipTap_Converter {
                     // Block nodes
                     case 'p':
                         $node_data = array( 'type' => 'paragraph' );
-                        $children = self::parse_node( $child, $active_marks, true );
+                        $children = self::trim_inline_nodes( self::parse_node( $child, $active_marks, true ) );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
                         }
@@ -140,7 +167,7 @@ class Mukhlesur_TipTap_Converter {
                     case 'h6':
                         $level = (int) substr( $tag, 1 );
                         $node_data = array( 'type' => 'heading', 'attrs' => array( 'level' => $level ) );
-                        $children = self::parse_node( $child, $active_marks, true );
+                        $children = self::trim_inline_nodes( self::parse_node( $child, $active_marks, true ) );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
                         }
@@ -152,16 +179,24 @@ class Mukhlesur_TipTap_Converter {
                         break;
                     case 'ul':
                         $node_data = array( 'type' => 'bulletList' );
-                        $children = self::parse_node( $child, $active_marks );
+                        $children = array_values( array_filter( self::parse_node( $child, $active_marks ), function( $n ) {
+                            return isset( $n['type'] ) && $n['type'] === 'listItem';
+                        } ) );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
+                        } else {
+                            $node_data = null;
                         }
                         break;
                     case 'ol':
                         $node_data = array( 'type' => 'orderedList' );
-                        $children = self::parse_node( $child, $active_marks );
+                        $children = array_values( array_filter( self::parse_node( $child, $active_marks ), function( $n ) {
+                            return isset( $n['type'] ) && $n['type'] === 'listItem';
+                        } ) );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
+                        } else {
+                            $node_data = null;
                         }
                         break;
                     case 'li':
@@ -222,17 +257,19 @@ class Mukhlesur_TipTap_Converter {
                         break;
                     case 'iframe':
                         $src = wp_kses_bad_protocol($child->getAttribute('src'), array('http', 'https'));
-                        
+                        $host = strtolower( (string) wp_parse_url( $src, PHP_URL_HOST ) );
                         $is_allowed = false;
                         $allowed_domains = array('youtube.com', 'youtu.be', 'vimeo.com', 'twitter.com', 'x.com', 'facebook.com', 'spotify.com', 'threads.net', 'linkedin.com', 'instagram.com', 'mahfil.net', 'dailymotion.com', 'pinterest.com');
-                        foreach ($allowed_domains as $domain) {
-                            if (strpos($src, $domain) !== false) {
-                                $is_allowed = true;
-                                break;
+                        if ( $host !== '' ) {
+                            foreach ($allowed_domains as $domain) {
+                                if ( $host === $domain || substr( $host, -strlen( '.' . $domain ) ) === '.' . $domain ) {
+                                    $is_allowed = true;
+                                    break;
+                                }
                             }
                         }
 
-                        if (strpos($src, 'youtube.com') !== false || strpos($src, 'youtu.be') !== false) {
+                        if ( $is_allowed && ( $host === 'youtube.com' || substr( $host, -12 ) === '.youtube.com' || $host === 'youtu.be' ) ) {
                             $node_data = array(
                                 'type' => 'youtube',
                                 'attrs' => array( 'src' => $src )
@@ -265,7 +302,7 @@ class Mukhlesur_TipTap_Converter {
                         $node_data = array( 'type' => 'paragraph' );
                         $caption_marks = $active_marks;
                         $caption_marks[] = array( 'type' => 'italic' );
-                        $children = self::parse_node( $child, $caption_marks, true );
+                        $children = self::trim_inline_nodes( self::parse_node( $child, $caption_marks, true ) );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
                         }
