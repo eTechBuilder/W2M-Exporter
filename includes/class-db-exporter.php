@@ -33,9 +33,9 @@ class Mukhlesur_DB_Exporter {
             $this->export_dir = ''; // Prevent writing if invalid
         }
         
-        // SECURITY: Protect exported JSON files from public access
+        // SECURITY: Protect exported JSON files from public access (Apache 2.2 & 2.4+)
         if ( !empty($this->export_dir) && ! file_exists( $this->export_dir . '/.htaccess' ) ) {
-            $htaccess = "Order Deny,Allow\nDeny from all";
+            $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
             file_put_contents($this->export_dir . '/.htaccess', $htaccess);
             file_put_contents($this->export_dir . '/index.php', '<?php // Silence is golden');
         }
@@ -408,43 +408,61 @@ class Mukhlesur_DB_Exporter {
 
             $redirection_table = $wpdb->prefix . 'redirection_items';
             if ( $wpdb->get_var( $wpdb->prepare("SHOW TABLES LIKE %s", $redirection_table) ) === $redirection_table ) {
-                $rows = $wpdb->get_results("SELECT url, action_data, action_code FROM {$redirection_table} WHERE status = 'enabled' AND action_type = 'url' LIMIT 5000");
-                foreach ($rows as $r) {
-                    $src = '/' . ltrim(trim((string)$r->url), '/');
-                    $tgt = trim((string)$r->action_data);
-                    if ($src && $tgt && !isset($seen_sources[$src])) {
-                        $seen_sources[$src] = true;
-                        $redirects_data[] = array(
-                            'source_path' => $src,
-                            'target_path' => $tgt,
-                            'status_code' => in_array((int)$r->action_code, array(301, 302, 307, 308)) ? (int)$r->action_code : 301
-                        );
+                $r_offset = 0;
+                $r_limit  = 5000;
+                do {
+                    $rows = $wpdb->get_results( $wpdb->prepare(
+                        "SELECT url, action_data, action_code FROM {$redirection_table} WHERE status = 'enabled' AND action_type = 'url' ORDER BY id ASC LIMIT %d OFFSET %d",
+                        $r_limit, $r_offset
+                    ) );
+                    if ( empty($rows) ) break;
+                    foreach ($rows as $r) {
+                        $src = '/' . ltrim(trim((string)$r->url), '/');
+                        $tgt = trim((string)$r->action_data);
+                        if ($src && $tgt && !isset($seen_sources[$src])) {
+                            $seen_sources[$src] = true;
+                            $redirects_data[] = array(
+                                'source_path' => $src,
+                                'target_path' => $tgt,
+                                'status_code' => in_array((int)$r->action_code, array(301, 302, 307, 308)) ? (int)$r->action_code : 301
+                            );
+                        }
                     }
-                }
+                    $r_offset += $r_limit;
+                } while ( count($rows) === $r_limit );
             }
 
             $rm_table = $wpdb->prefix . 'rank_math_redirections';
             if ( $wpdb->get_var( $wpdb->prepare("SHOW TABLES LIKE %s", $rm_table) ) === $rm_table ) {
-                $rows = $wpdb->get_results("SELECT sources, url_to, header_code FROM {$rm_table} WHERE status = 'active' LIMIT 5000");
-                foreach ($rows as $r) {
-                    $tgt = trim((string)$r->url_to);
-                    if (empty($tgt)) continue;
-                    $sources = @unserialize($r->sources, ['allowed_classes' => false]);
-                    if (is_array($sources)) {
-                        foreach ($sources as $s) {
-                            $pat = is_array($s) ? ($s['pattern'] ?? '') : '';
-                            $src = '/' . ltrim(trim((string)$pat), '/');
-                            if ($src !== '/' && !isset($seen_sources[$src])) {
-                                $seen_sources[$src] = true;
-                                $redirects_data[] = array(
-                                    'source_path' => $src,
-                                    'target_path' => $tgt,
-                                    'status_code' => in_array((int)$r->header_code, array(301, 302, 307, 308)) ? (int)$r->header_code : 301
-                                );
+                $r_offset = 0;
+                $r_limit  = 5000;
+                do {
+                    $rows = $wpdb->get_results( $wpdb->prepare(
+                        "SELECT sources, url_to, header_code FROM {$rm_table} WHERE status = 'active' ORDER BY id ASC LIMIT %d OFFSET %d",
+                        $r_limit, $r_offset
+                    ) );
+                    if ( empty($rows) ) break;
+                    foreach ($rows as $r) {
+                        $tgt = trim((string)$r->url_to);
+                        if (empty($tgt)) continue;
+                        $sources = @unserialize($r->sources, ['allowed_classes' => false]);
+                        if (is_array($sources)) {
+                            foreach ($sources as $s) {
+                                $pat = is_array($s) ? ($s['pattern'] ?? '') : '';
+                                $src = '/' . ltrim(trim((string)$pat), '/');
+                                if ($src !== '/' && !isset($seen_sources[$src])) {
+                                    $seen_sources[$src] = true;
+                                    $redirects_data[] = array(
+                                        'source_path' => $src,
+                                        'target_path' => $tgt,
+                                        'status_code' => in_array((int)$r->header_code, array(301, 302, 307, 308)) ? (int)$r->header_code : 301
+                                    );
+                                }
                             }
                         }
                     }
-                }
+                    $r_offset += $r_limit;
+                } while ( count($rows) === $r_limit );
             }
 
             $db_json['redirects'] = $redirects_data;

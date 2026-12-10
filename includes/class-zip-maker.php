@@ -27,7 +27,8 @@ class Mukhlesur_Zip_Maker {
         
         if ( !file_exists($this->base_export_dir) ) {
             wp_mkdir_p($this->base_export_dir);
-            file_put_contents($this->base_export_dir . '/.htaccess', 'deny from all');
+            $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
+            file_put_contents($this->base_export_dir . '/.htaccess', $htaccess);
             file_put_contents($this->base_export_dir . '/index.php', '<?php // Silence is golden');
         }
         

@@ -38,10 +38,35 @@ class Mukhlesur_TipTap_Converter {
     private static function normalize_blocks( $children ) {
         $clean_content = array();
         $current_paragraph = null;
-        
+        $inline_types = array('text', 'hardBreak', 'link', 'bold', 'italic', 'underline', 'strike');
+
+        // Flatten any block-level nodes (like image, youtube, socialEmbed) trapped inside <p> by wpautop()
+        $flattened = array();
         foreach ( $children as $node ) {
+            if ( $node['type'] === 'paragraph' && ! empty( $node['content'] ) && is_array( $node['content'] ) ) {
+                $inline_buf = array();
+                foreach ( $node['content'] as $p_child ) {
+                    if ( in_array( $p_child['type'], $inline_types, true ) ) {
+                        $inline_buf[] = $p_child;
+                    } else {
+                        if ( ! empty( $inline_buf ) ) {
+                            $flattened[] = array( 'type' => 'paragraph', 'content' => $inline_buf );
+                            $inline_buf = array();
+                        }
+                        $flattened[] = $p_child;
+                    }
+                }
+                if ( ! empty( $inline_buf ) ) {
+                    $flattened[] = array( 'type' => 'paragraph', 'content' => $inline_buf );
+                }
+            } else {
+                $flattened[] = $node;
+            }
+        }
+        
+        foreach ( $flattened as $node ) {
             // Text nodes, marks (inline), or hardBreaks MUST be inside a paragraph
-            if ( in_array($node['type'], array('text', 'hardBreak', 'link', 'bold', 'italic', 'underline', 'strike')) ) {
+            if ( in_array($node['type'], $inline_types, true) ) {
                 if ( $current_paragraph === null ) {
                     $current_paragraph = array( 'type' => 'paragraph', 'content' => array() );
                 }
@@ -67,16 +92,18 @@ class Mukhlesur_TipTap_Converter {
         return $clean_content;
     }
     
-    private static function parse_node( $node, $active_marks = array() ) {
+    private static function parse_node( $node, $active_marks = array(), $in_inline_context = false ) {
         $content = array();
         
         foreach ( $node->childNodes as $child ) {
             if ( $child->nodeType === XML_TEXT_NODE ) {
                 $text = $child->textContent;
                 
-                // Skip empty text nodes between block elements, but preserve space within inline elements
+                // Skip empty formatting newlines between block elements, but preserve space within inline contexts
                 if ( trim($text) === '' ) {
-                    if ( strpos($text, "\n") !== false && strlen(trim($text)) === 0 ) {
+                    if ( $in_inline_context ) {
+                        $text = ' ';
+                    } elseif ( strpos($text, "\n") !== false ) {
                         continue;
                     }
                 }
@@ -100,7 +127,7 @@ class Mukhlesur_TipTap_Converter {
                     // Block nodes
                     case 'p':
                         $node_data = array( 'type' => 'paragraph' );
-                        $children = self::parse_node( $child, $active_marks );
+                        $children = self::parse_node( $child, $active_marks, true );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
                         }
@@ -113,7 +140,7 @@ class Mukhlesur_TipTap_Converter {
                     case 'h6':
                         $level = (int) substr( $tag, 1 );
                         $node_data = array( 'type' => 'heading', 'attrs' => array( 'level' => $level ) );
-                        $children = self::parse_node( $child, $active_marks );
+                        $children = self::parse_node( $child, $active_marks, true );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
                         }
@@ -238,7 +265,7 @@ class Mukhlesur_TipTap_Converter {
                         $node_data = array( 'type' => 'paragraph' );
                         $caption_marks = $active_marks;
                         $caption_marks[] = array( 'type' => 'italic' );
-                        $children = self::parse_node( $child, $caption_marks );
+                        $children = self::parse_node( $child, $caption_marks, true );
                         if ( ! empty( $children ) ) {
                             $node_data['content'] = $children;
                         }
@@ -257,7 +284,7 @@ class Mukhlesur_TipTap_Converter {
                     // Inline nodes (Marks)
                     case 'code':
                         $new_marks[] = array( 'type' => 'code' );
-                        $children = self::parse_node( $child, $new_marks );
+                        $children = self::parse_node( $child, $new_marks, true );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );
                         }
@@ -265,7 +292,7 @@ class Mukhlesur_TipTap_Converter {
                     case 'strong':
                     case 'b':
                         $new_marks[] = array( 'type' => 'bold' );
-                        $children = self::parse_node( $child, $new_marks );
+                        $children = self::parse_node( $child, $new_marks, true );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );
                         }
@@ -273,14 +300,14 @@ class Mukhlesur_TipTap_Converter {
                     case 'em':
                     case 'i':
                         $new_marks[] = array( 'type' => 'italic' );
-                        $children = self::parse_node( $child, $new_marks );
+                        $children = self::parse_node( $child, $new_marks, true );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );
                         }
                         break;
                     case 'u':
                         $new_marks[] = array( 'type' => 'underline' );
-                        $children = self::parse_node( $child, $new_marks );
+                        $children = self::parse_node( $child, $new_marks, true );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );
                         }
@@ -289,7 +316,7 @@ class Mukhlesur_TipTap_Converter {
                     case 's':
                     case 'del':
                         $new_marks[] = array( 'type' => 'strike' );
-                        $children = self::parse_node( $child, $new_marks );
+                        $children = self::parse_node( $child, $new_marks, true );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );
                         }
@@ -304,7 +331,7 @@ class Mukhlesur_TipTap_Converter {
                                 'target' => $target
                             )
                         );
-                        $children = self::parse_node( $child, $new_marks );
+                        $children = self::parse_node( $child, $new_marks, true );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );
                         }
@@ -313,7 +340,7 @@ class Mukhlesur_TipTap_Converter {
                         $node_data = array( 'type' => 'hardBreak' );
                         break;
                     default:
-                        $children = self::parse_node( $child, $active_marks );
+                        $children = self::parse_node( $child, $active_marks, $in_inline_context );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );
                         }
