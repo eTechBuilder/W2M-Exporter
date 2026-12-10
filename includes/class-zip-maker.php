@@ -91,7 +91,10 @@ class Mukhlesur_Zip_Maker {
                 }
             }
             sort($files_array); // Ensure deterministic order across requests
-            file_put_contents($file_list_json, json_encode($files_array));
+            if ( file_put_contents($file_list_json, json_encode($files_array)) === false ) {
+                $zip->close();
+                return new WP_Error( 'zip_list_write_failed', 'Failed to write ZIP file list (disk may be full).' );
+            }
         }
         
         if (!file_exists($file_list_json)) {
@@ -116,14 +119,16 @@ class Mukhlesur_Zip_Maker {
             
             // If adding this file exceeds the max size (and the zip is not empty)
             if ( $current_raw_size > 0 && ($current_raw_size + $file_size) > $this->max_size_bytes ) {
-                $zip->close();
+                if ( ! $zip->close() ) {
+                    return new WP_Error( 'zip_close_failed', 'Failed to finalize ZIP part (disk may be full).' );
+                }
                 
                 // Start new zip
                 $part_num++;
                 $zip_filename = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '_part' . $part_num . '.zip';
                 $zip = new ZipArchive();
                 if ( $zip->open( $zip_filename, ZipArchive::CREATE | ZipArchive::OVERWRITE ) !== true ) {
-                    return false;
+                    return new WP_Error( 'zip_open_failed', 'Failed to create next ZIP part.' );
                 }
                 $current_raw_size = 0;
             }
@@ -135,7 +140,10 @@ class Mukhlesur_Zip_Maker {
             }
             $relative_path = ltrim( str_replace('\\', '/', $this->target_folder . '/' . substr( $file_path, strlen( $real_target ) + 1 )), '/' );
             
-            $zip->addFile( $file_path, $relative_path );
+            if ( ! $zip->addFile( $file_path, $relative_path ) ) {
+                $zip->close();
+                return new WP_Error( 'zip_add_failed', 'Failed to add file to ZIP: ' . basename( $file_path ) );
+            }
             // Skip wasteful DEFLATE re-compression on already-compressed media files
             $ext_lower = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
             if ( in_array( $ext_lower, array( 'webp', 'avif', 'jpg', 'jpeg', 'png', 'gif', 'mp4', 'webm', 'zip' ), true ) && method_exists( $zip, 'setCompressionName' ) ) {
@@ -154,7 +162,9 @@ class Mukhlesur_Zip_Maker {
         }
         
         // Save the current state of zip
-        $zip->close();
+        if ( ! $zip->close() ) {
+            return new WP_Error( 'zip_close_failed', 'Failed to write ZIP archive (disk may be full).' );
+        }
         
         if ( ($this->offset + $limit) >= count($all_files) ) {
             // Processing is fully complete

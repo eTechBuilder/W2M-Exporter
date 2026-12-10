@@ -381,7 +381,9 @@ class Mukhlesur_JSON_Converter {
             );
             
             // JSON_INVALID_UTF8_SUBSTITUTE prevents json_encode from returning false on broken Bengali strings
-            file_put_contents( $full_dest_dir . '/' . $file_name, json_encode( $tiptap_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) );
+            if ( file_put_contents( $full_dest_dir . '/' . $file_name, json_encode( $tiptap_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) ) === false ) {
+                return new WP_Error( 'disk_write_failed', 'Failed to write post TipTap JSON file (disk may be full).' );
+            }
         }
         
         // Save the accumulated metadata for this batch
@@ -393,7 +395,9 @@ class Mukhlesur_JSON_Converter {
             // Use offset in filename if custom so we don't mix up exports
             $batch_file_name = 'posts_batch_' . $this->offset . '.json';
             $db_json = array('posts' => $batch_metadata);
-            file_put_contents( $meta_folder . '/' . $batch_file_name, json_encode( $db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) );
+            if ( file_put_contents( $meta_folder . '/' . $batch_file_name, json_encode( $db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) ) === false ) {
+                return new WP_Error( 'disk_write_failed', 'Failed to write post metadata batch file (disk may be full).' );
+            }
         }
         
         $processed = $this->offset + count( $posts );

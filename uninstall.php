@@ -49,5 +49,9 @@ $mukhlesur_rmdir( WP_CONTENT_DIR . '/mukhlesur_private_exports' );
 $vault_dir_name = get_option( 'mukhlesur_vault_dir_name', '' );
 if ( ! empty( $vault_dir_name ) && preg_match( '/^mukhlesur_vault_[a-f0-9]{24}$/', $vault_dir_name ) ) {
     $mukhlesur_rmdir( WP_CONTENT_DIR . '/' . $vault_dir_name );
+    $parent_root = dirname( rtrim( ABSPATH, '/\\' ) );
+    if ( ! empty( $parent_root ) && @is_dir( $parent_root ) ) {
+        $mukhlesur_rmdir( $parent_root . '/' . $vault_dir_name );
+    }
 }
 delete_option( 'mukhlesur_vault_dir_name' );

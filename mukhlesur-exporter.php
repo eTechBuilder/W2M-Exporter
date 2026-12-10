@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.2.2
+ * Version: 2.2.3
  * Requires at least: 5.6
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.2' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.3' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
@@ -171,6 +171,20 @@ function mukhlesur_get_private_exports_root() {
         $folder_name = 'mukhlesur_vault_' . $rand;
         update_option( 'mukhlesur_vault_dir_name', $folder_name, false );
     }
+
+    // Prefer outside web root when hosting allows (prevents direct HTTP access on Nginx/Apache)
+    $parent_root = dirname( rtrim( ABSPATH, '/\\' ) );
+    if ( ! empty( $parent_root ) && @is_dir( $parent_root ) && @is_writable( $parent_root ) ) {
+        $outside_vault = $parent_root . '/' . $folder_name;
+        if ( file_exists( $outside_vault ) || @wp_mkdir_p( $outside_vault ) ) {
+            if ( @is_writable( $outside_vault ) ) {
+                mukhlesur_protect_directory( $outside_vault );
+                return $outside_vault;
+            }
+        }
+    }
+
+    // Fallback: cryptographically unguessable folder inside WP_CONTENT_DIR
     $vault_dir = WP_CONTENT_DIR . '/' . $folder_name;
     if ( ! file_exists( $vault_dir ) ) {
         wp_mkdir_p( $vault_dir );

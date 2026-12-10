@@ -114,7 +114,9 @@ class Mukhlesur_DB_Exporter {
                 }
                 
                 $db_json['users'] = $users_data;
-                file_put_contents( $db_folder . '/users_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) );
+                if ( file_put_contents( $db_folder . '/users_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                    return new WP_Error( 'disk_write_failed', 'Failed to write users export file (disk may be full).' );
+                }
                 
                 // Optimize roundtrips: If we got fewer results than the limit, this is the last chunk
                 if (count($wp_users) < $this->limit) {
@@ -202,7 +204,9 @@ class Mukhlesur_DB_Exporter {
                 );
             }
             $db_json['terms'] = $terms_data;
-            file_put_contents( $db_folder . '/terms.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) );
+            if ( file_put_contents( $db_folder . '/terms.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                return new WP_Error( 'disk_write_failed', 'Failed to write terms export file (disk may be full).' );
+            }
             
             return array(
                 'is_done' => true,
@@ -234,7 +238,9 @@ class Mukhlesur_DB_Exporter {
                 array('key' => 'timezone', 'value' => $opt_map['timezone_string'] ?? 'UTC')
             );
             $db_json['settings'] = $settings_data;
-            file_put_contents( $db_folder . '/settings.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) );
+            if ( file_put_contents( $db_folder . '/settings.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                return new WP_Error( 'disk_write_failed', 'Failed to write settings export file (disk may be full).' );
+            }
             
             return array(
                 'is_done' => true,
@@ -280,7 +286,9 @@ class Mukhlesur_DB_Exporter {
                 );
             }
             $db_json['menus'] = $menus_data;
-            file_put_contents( $db_folder . '/menus.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) );
+            if ( file_put_contents( $db_folder . '/menus.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                return new WP_Error( 'disk_write_failed', 'Failed to write menus export file (disk may be full).' );
+            }
             
             return array(
                 'is_done' => true,
@@ -393,7 +401,9 @@ class Mukhlesur_DB_Exporter {
                 }
                 
                 $db_json['media'] = $media_data;
-                file_put_contents( $db_folder . '/media_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) );
+                if ( file_put_contents( $db_folder . '/media_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                    return new WP_Error( 'disk_write_failed', 'Failed to write media meta export file (disk may be full).' );
+                }
                 
                 // Optimize roundtrips: If we got fewer results than the limit, this is the last chunk
                 if (count($attachments) < $this->limit) {
@@ -486,7 +496,9 @@ class Mukhlesur_DB_Exporter {
             }
 
             $db_json['redirects'] = $redirects_data;
-            file_put_contents( $db_folder . '/redirects.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) );
+            if ( file_put_contents( $db_folder . '/redirects.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                return new WP_Error( 'disk_write_failed', 'Failed to write redirects export file (disk may be full).' );
+            }
 
             return array(
                 'is_done' => true,

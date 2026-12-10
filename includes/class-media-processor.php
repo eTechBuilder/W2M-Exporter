@@ -216,7 +216,11 @@ class Mukhlesur_Media_Processor {
                     if ($encoded_map !== false) {
                         ftruncate($fp, 0);
                         fseek($fp, 0);
-                        fwrite($fp, $encoded_map);
+                        if ( fwrite($fp, $encoded_map) === false ) {
+                            flock($fp, LOCK_UN);
+                            fclose($fp);
+                            return new WP_Error( 'disk_write_failed', 'Failed to write media_map.json (disk may be full).' );
+                        }
                     }
                     
                     flock($fp, LOCK_UN);
@@ -272,7 +276,11 @@ class Mukhlesur_Media_Processor {
                             if ($encoded_map !== false) {
                                 ftruncate($fp, 0);
                                 fseek($fp, 0);
-                                fwrite($fp, $encoded_map);
+                                if ( fwrite($fp, $encoded_map) === false ) {
+                                    flock($fp, LOCK_UN);
+                                    fclose($fp);
+                                    return new WP_Error( 'disk_write_failed', 'Failed to finalize media_map.json (disk may be full).' );
+                                }
                             }
                         }
                         flock($fp, LOCK_UN);
