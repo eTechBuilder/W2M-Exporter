@@ -44,12 +44,30 @@ class Mukhlesur_GitHub_Updater {
     }
 
     /**
-     * Enforce trusted GitHub host before WordPress downloads the update package.
+     * Enforce trusted GitHub host and verify SHA-256 checksum (when published) before extracting update.
      */
     public function verify_download_host( $reply, $package, $upgrader ) {
-        if ( ! empty( $package ) && strpos( $package, $this->github_repo ) !== false && ! $this->is_allowed_github_url( $package ) ) {
+        if ( empty( $package ) || strpos( $package, $this->github_repo ) === false ) {
+            return $reply;
+        }
+        if ( ! $this->is_allowed_github_url( $package ) ) {
             return new WP_Error( 'untrusted_update_source', 'Update package URL is not from an allowed GitHub host.' );
         }
+
+        $release = $this->get_latest_release();
+        if ( $release && ! empty( $release->sha256 ) && $package === $release->download_url && function_exists( 'download_url' ) ) {
+            $tmp_file = download_url( $package );
+            if ( is_wp_error( $tmp_file ) ) {
+                return $tmp_file;
+            }
+            $actual_hash = hash_file( 'sha256', $tmp_file );
+            if ( $actual_hash === false || ! hash_equals( strtolower( $release->sha256 ), strtolower( $actual_hash ) ) ) {
+                @unlink( $tmp_file );
+                return new WP_Error( 'checksum_mismatch', 'Plugin update package SHA-256 checksum verification failed.' );
+            }
+            return $tmp_file;
+        }
+
         return $reply;
     }
 
@@ -95,11 +113,17 @@ class Mukhlesur_GitHub_Updater {
 
         // Prefer an attached .zip release asset; fall back to GitHub zipball
         $download_url = ! empty( $body->zipball_url ) ? $body->zipball_url : '';
+        $sha256_hash  = '';
+        $sha256_url   = '';
         if ( ! empty( $body->assets ) && is_array( $body->assets ) ) {
             foreach ( $body->assets as $asset ) {
-                if ( ! empty( $asset->browser_download_url ) && substr( strtolower( $asset->name ), -4 ) === '.zip' ) {
-                    $download_url = $asset->browser_download_url;
-                    break;
+                if ( ! empty( $asset->browser_download_url ) ) {
+                    $asset_name = strtolower( $asset->name );
+                    if ( substr( $asset_name, -4 ) === '.zip' ) {
+                        $download_url = $asset->browser_download_url;
+                    } elseif ( substr( $asset_name, -7 ) === '.sha256' ) {
+                        $sha256_url = $asset->browser_download_url;
+                    }
                 }
             }
         }
@@ -109,9 +133,20 @@ class Mukhlesur_GitHub_Updater {
             return false;
         }
 
+        if ( ! empty( $sha256_url ) && $this->is_allowed_github_url( $sha256_url ) ) {
+            $sha_resp = wp_remote_get( $sha256_url, array( 'timeout' => 5 ) );
+            if ( ! is_wp_error( $sha_resp ) && wp_remote_retrieve_response_code( $sha_resp ) === 200 ) {
+                $candidate = trim( strtok( wp_remote_retrieve_body( $sha_resp ), " \r\n\t" ) );
+                if ( preg_match( '/^[a-f0-9]{64}$/i', $candidate ) ) {
+                    $sha256_hash = strtolower( $candidate );
+                }
+            }
+        }
+
         $release_data = (object) array(
             'version'      => $remote_version,
             'download_url' => $download_url,
+            'sha256'       => $sha256_hash,
             'homepage'     => ! empty( $body->html_url ) ? $body->html_url : 'https://github.com/' . $this->github_repo,
             'published_at' => ! empty( $body->published_at ) ? $body->published_at : '',
             'changelog'    => ! empty( $body->body ) ? $body->body : 'Bug fixes and improvements.',

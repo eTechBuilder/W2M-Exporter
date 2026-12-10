@@ -99,10 +99,17 @@ class Mukhlesur_DB_Exporter {
                         $twitterRaw = 'https://x.com/' . ltrim($twitterRaw, '@');
                     }
                     
+                    if ( function_exists( 'mb_substr' ) ) {
+                        $safe_username = mb_substr( $u->user_login, 0, 48 );
+                    } else {
+                        $chars = @preg_split( '//u', $u->user_login, -1, PREG_SPLIT_NO_EMPTY );
+                        $safe_username = is_array( $chars ) ? implode( '', array_slice( $chars, 0, 48 ) ) : substr( $u->user_login, 0, 48 );
+                    }
+
                     $users_data[] = array(
                         'wp_original_id' => $u->ID,
                         'source_site' => get_bloginfo('url'),
-                        'username' => rtrim( function_exists( 'mb_substr' ) ? mb_substr( $u->user_login, 0, 48 ) : substr( $u->user_login, 0, 48 ) ),
+                        'username' => rtrim( $safe_username ),
                         'email' => $u->user_email,
                         'display_name' => $u->display_name,
                         'role' => $mapped_role,

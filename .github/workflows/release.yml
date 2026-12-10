@@ -21,9 +21,11 @@ jobs:
           cp -r includes assets dist/w2m-exporter/
           cd dist
           zip -r ../w2m-exporter.zip w2m-exporter/
+          cd ..
+          sha256sum w2m-exporter.zip | awk '{print $1}' > w2m-exporter.zip.sha256
 
       - name: Upload ZIP to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" w2m-exporter.zip --clobber
+          gh release upload "${{ github.event.release.tag_name }}" w2m-exporter.zip w2m-exporter.zip.sha256 --clobber

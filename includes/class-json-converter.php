@@ -292,7 +292,13 @@ class Mukhlesur_JSON_Converter {
             $plain_text = trim($normalized_text !== null ? $normalized_text : $stripped_text);
             $words = $plain_text !== '' ? preg_split('/\s+/u', $plain_text) : array();
             $word_count = is_array($words) ? count($words) : 0;
-            $char_count = function_exists( 'mb_strlen' ) ? mb_strlen( $plain_text ) : strlen( $plain_text );
+            if ( function_exists( 'mb_strlen' ) ) {
+                $char_count = mb_strlen( $plain_text );
+            } else {
+                $matches = array();
+                $cnt = @preg_match_all( '/./us', $plain_text, $matches );
+                $char_count = ( $cnt !== false ) ? $cnt : strlen( $plain_text );
+            }
 
             $flags = 0;
             if ($sub_title !== '') $flags |= 1;
