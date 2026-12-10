@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.0.9
+ * Version: 2.1.0
  * Requires at least: 5.6
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.0.9' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.1.0' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
@@ -152,10 +152,15 @@ function mukhlesur_sanitize_target_folder( $folder ) {
 function mukhlesur_validate_path_containment( $target_path, $base_path ) {
     $real_target = realpath( $target_path );
     $real_base   = realpath( $base_path );
-    if ( $real_target === false || $real_base === false || strpos( $real_target, $real_base ) !== 0 ) {
+    if ( $real_target === false || $real_base === false ) {
         return false;
     }
-    return true;
+    $clean_base = rtrim( $real_base, '/\\' );
+    $clean_target = rtrim( $real_target, '/\\' );
+    if ( $clean_target === $clean_base ) {
+        return true;
+    }
+    return strpos( $clean_target, $clean_base . DIRECTORY_SEPARATOR ) === 0;
 }
 
 function mukhlesur_get_merged_media_map( $export_dir ) {
