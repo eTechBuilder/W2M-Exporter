@@ -23,6 +23,10 @@ class Mukhlesur_Zip_Maker {
         $this->current_raw_size = $current_raw_size;
         
         $private_export_dir = mukhlesur_get_private_exports_root();
+        if ( empty( $private_export_dir ) ) {
+            $this->target_dir = '';
+            return;
+        }
         $this->base_export_dir = $private_export_dir . '/zips';
         
         if ( !file_exists($this->base_export_dir) ) {
@@ -73,7 +77,7 @@ class Mukhlesur_Zip_Maker {
         // Open zip (overwrite on fresh offset=0 run; append on subsequent chunks)
         $zip_mode = (file_exists($zip_filename) && $offset > 0) ? 0 : (ZipArchive::CREATE | ZipArchive::OVERWRITE);
         if ( $zip->open( $zip_filename, $zip_mode ) !== true ) {
-            return false;
+            return new WP_Error( 'zip_open_failed', 'Failed to open ZIP archive for writing: ' . basename( $zip_filename ) );
         }
         
         $file_list_json = $this->target_dir . '/.mukhlesur_zip_files.json';
@@ -91,7 +95,7 @@ class Mukhlesur_Zip_Maker {
                 }
             }
             sort($files_array); // Ensure deterministic order across requests
-            if ( file_put_contents($file_list_json, json_encode($files_array)) === false ) {
+            if ( ! mukhlesur_write_file_atomically($file_list_json, json_encode($files_array)) ) {
                 $zip->close();
                 return new WP_Error( 'zip_list_write_failed', 'Failed to write ZIP file list (disk may be full).' );
             }
@@ -176,13 +180,15 @@ class Mukhlesur_Zip_Maker {
             for ($i = 1; $i <= $part_num; $i++) {
                 $zfile = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '_part' . $i . '.zip';
                 
-                $hash = '';
-                $size = 0;
-                if ( file_exists($zfile) ) {
-                    $hash = hash_file('sha256', $zfile);
-                    $size = filesize($zfile);
-                    @chmod($zfile, 0640);
+                if ( ! file_exists($zfile) ) {
+                    return new WP_Error( 'zip_missing', 'Generated ZIP file is missing: ' . basename($zfile) );
                 }
+                $hash = hash_file('sha256', $zfile);
+                $size = filesize($zfile);
+                if ( $hash === false || $size === false ) {
+                    return new WP_Error( 'zip_stat_failed', 'Failed to compute checksum or size for ZIP: ' . basename($zfile) );
+                }
+                @chmod($zfile, 0640);
                 
                 $dl_nonce = wp_create_nonce('mukhlesur_dl_' . $this->batch_id . '_' . basename($zfile));
                 $zip_urls[] = array(

@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.2.3
+ * Version: 2.2.4
  * Requires at least: 5.6
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.3' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.4' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
@@ -143,21 +143,72 @@ function mukhlesur_do_cleanup() {
     }
 }
 
+function mukhlesur_write_file_atomically( $target_path, $content ) {
+    $dir = dirname( $target_path );
+    if ( ! file_exists( $dir ) && ! wp_mkdir_p( $dir ) ) {
+        return false;
+    }
+    $tmp_path = $target_path . '.tmp.' . uniqid( '', true );
+    $fp = @fopen( $tmp_path, 'wb' );
+    if ( ! is_resource( $fp ) ) {
+        return false;
+    }
+    $expected_len = strlen( $content );
+    $written      = 0;
+    while ( $written < $expected_len ) {
+        $bytes = @fwrite( $fp, substr( $content, $written ) );
+        if ( $bytes === false || $bytes === 0 ) {
+            @fclose( $fp );
+            @unlink( $tmp_path );
+            return false;
+        }
+        $written += $bytes;
+    }
+    @fflush( $fp );
+    @fclose( $fp );
+    if ( ! @rename( $tmp_path, $target_path ) ) {
+        @unlink( $tmp_path );
+        return false;
+    }
+    @chmod( $target_path, 0640 );
+    return true;
+}
+
 function mukhlesur_protect_directory( $dir ) {
     if ( empty( $dir ) || ! file_exists( $dir ) ) {
-        return;
+        return false;
     }
+    $ok = true;
     if ( ! file_exists( $dir . '/.htaccess' ) ) {
         $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
-        @file_put_contents( $dir . '/.htaccess', $htaccess );
+        if ( ! mukhlesur_write_file_atomically( $dir . '/.htaccess', $htaccess ) ) {
+            $ok = false;
+        }
     }
     if ( ! file_exists( $dir . '/web.config' ) ) {
         $web_config = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>";
-        @file_put_contents( $dir . '/web.config', $web_config );
+        if ( ! mukhlesur_write_file_atomically( $dir . '/web.config', $web_config ) ) {
+            $ok = false;
+        }
     }
     if ( ! file_exists( $dir . '/index.php' ) ) {
-        @file_put_contents( $dir . '/index.php', '<?php // Silence is golden' );
+        mukhlesur_write_file_atomically( $dir . '/index.php', '<?php // Silence is golden' );
     }
+    return $ok;
+}
+
+function mukhlesur_is_outside_web_root( $dir ) {
+    $real_dir = realpath( $dir );
+    $doc_root = isset( $_SERVER['DOCUMENT_ROOT'] ) ? realpath( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) : false;
+    if ( $real_dir === false || $doc_root === false || $doc_root === '' ) {
+        return false;
+    }
+    $clean_dir = rtrim( $real_dir, '/\\' );
+    $clean_doc = rtrim( $doc_root, '/\\' );
+    if ( $clean_dir === $clean_doc ) {
+        return false;
+    }
+    return strpos( $clean_dir . DIRECTORY_SEPARATOR, $clean_doc . DIRECTORY_SEPARATOR ) !== 0;
 }
 
 function mukhlesur_get_private_exports_root() {
@@ -172,24 +223,34 @@ function mukhlesur_get_private_exports_root() {
         update_option( 'mukhlesur_vault_dir_name', $folder_name, false );
     }
 
-    // Prefer outside web root when hosting allows (prevents direct HTTP access on Nginx/Apache)
+    // Reuse persisted vault path to prevent orphaning existing batches if permissions fluctuate
+    $persisted_path = get_option( 'mukhlesur_vault_base_path', '' );
+    if ( ! empty( $persisted_path ) && basename( $persisted_path ) === $folder_name && @is_dir( $persisted_path ) && @is_writable( $persisted_path ) ) {
+        mukhlesur_protect_directory( $persisted_path );
+        return $persisted_path;
+    }
+
+    // Prefer outside web root only when genuinely outside DOCUMENT_ROOT
     $parent_root = dirname( rtrim( ABSPATH, '/\\' ) );
-    if ( ! empty( $parent_root ) && @is_dir( $parent_root ) && @is_writable( $parent_root ) ) {
+    if ( ! empty( $parent_root ) && @is_dir( $parent_root ) && @is_writable( $parent_root ) && mukhlesur_is_outside_web_root( $parent_root ) ) {
         $outside_vault = $parent_root . '/' . $folder_name;
-        if ( file_exists( $outside_vault ) || @wp_mkdir_p( $outside_vault ) ) {
-            if ( @is_writable( $outside_vault ) ) {
-                mukhlesur_protect_directory( $outside_vault );
-                return $outside_vault;
-            }
+        if ( ( file_exists( $outside_vault ) || @wp_mkdir_p( $outside_vault ) ) && @is_writable( $outside_vault ) ) {
+            mukhlesur_protect_directory( $outside_vault );
+            update_option( 'mukhlesur_vault_base_path', $outside_vault, false );
+            return $outside_vault;
         }
     }
 
     // Fallback: cryptographically unguessable folder inside WP_CONTENT_DIR
     $vault_dir = WP_CONTENT_DIR . '/' . $folder_name;
-    if ( ! file_exists( $vault_dir ) ) {
-        wp_mkdir_p( $vault_dir );
+    if ( ! file_exists( $vault_dir ) && ! @wp_mkdir_p( $vault_dir ) ) {
+        return '';
+    }
+    if ( ! @is_writable( $vault_dir ) ) {
+        return '';
     }
     mukhlesur_protect_directory( $vault_dir );
+    update_option( 'mukhlesur_vault_base_path', $vault_dir, false );
     return $vault_dir;
 }
 

@@ -21,6 +21,10 @@ class Mukhlesur_Media_Processor {
         $this->filterVal = $filterVal;
         
         $private_export_dir = mukhlesur_get_private_exports_root();
+        if ( empty( $private_export_dir ) ) {
+            $this->export_dir = '';
+            return;
+        }
         $this->export_dir = $private_export_dir . '/' . $batch_id;
         
         if ( ! file_exists( $this->export_dir ) ) {
@@ -213,23 +217,33 @@ class Mukhlesur_Media_Processor {
                     }
                     
                     $encoded_map = json_encode($latest_map, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE);
-                    if ($encoded_map !== false) {
-                        ftruncate($fp, 0);
-                        fseek($fp, 0);
-                        if ( fwrite($fp, $encoded_map) === false ) {
-                            flock($fp, LOCK_UN);
-                            fclose($fp);
-                            return new WP_Error( 'disk_write_failed', 'Failed to write media_map.json (disk may be full).' );
-                        }
+                    if ($encoded_map === false) {
+                        flock($fp, LOCK_UN);
+                        fclose($fp);
+                        return new WP_Error( 'json_encode_failed', 'Failed to encode media_map.json.' );
                     }
+                    ftruncate($fp, 0);
+                    fseek($fp, 0);
+                    $expected_len = strlen($encoded_map);
+                    $written = fwrite($fp, $encoded_map);
+                    if ( $written === false || $written !== $expected_len ) {
+                        flock($fp, LOCK_UN);
+                        fclose($fp);
+                        return new WP_Error( 'disk_write_failed', 'Failed to write full media_map.json (disk may be full).' );
+                    }
+                    @fflush($fp);
                     
                     flock($fp, LOCK_UN);
                 } else {
-                    // Lock failed (NFS/Shared hosting)! Save to a pending file instead of forcing overwrite.
+                    // Lock failed (NFS/Shared hosting)! Save to a pending file atomically instead of forcing overwrite.
                     if (!empty($new_media_map_entries)) {
-                        $unique_id = uniqid();
+                        $unique_id = uniqid('', true);
                         $pending_file = $this->export_dir . '/media_map.pending.' . time() . '_' . $unique_id . '.json';
-                        file_put_contents($pending_file, json_encode($new_media_map_entries));
+                        $pending_json = json_encode($new_media_map_entries, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE);
+                        if ( $pending_json === false || ! mukhlesur_write_file_atomically( $pending_file, $pending_json ) ) {
+                            fclose($fp);
+                            return new WP_Error( 'disk_write_failed', 'Failed to write pending media map file (disk may be full).' );
+                        }
                     }
                 }
                 fclose($fp);
@@ -273,15 +287,21 @@ class Mukhlesur_Media_Processor {
                                 @unlink($p_file);
                             }
                             $encoded_map = json_encode($latest_map, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE);
-                            if ($encoded_map !== false) {
-                                ftruncate($fp, 0);
-                                fseek($fp, 0);
-                                if ( fwrite($fp, $encoded_map) === false ) {
-                                    flock($fp, LOCK_UN);
-                                    fclose($fp);
-                                    return new WP_Error( 'disk_write_failed', 'Failed to finalize media_map.json (disk may be full).' );
-                                }
+                            if ($encoded_map === false) {
+                                flock($fp, LOCK_UN);
+                                fclose($fp);
+                                return new WP_Error( 'json_encode_failed', 'Failed to encode final media_map.json.' );
                             }
+                            ftruncate($fp, 0);
+                            fseek($fp, 0);
+                            $expected_len = strlen($encoded_map);
+                            $written = fwrite($fp, $encoded_map);
+                            if ( $written === false || $written !== $expected_len ) {
+                                flock($fp, LOCK_UN);
+                                fclose($fp);
+                                return new WP_Error( 'disk_write_failed', 'Failed to finalize full media_map.json (disk may be full).' );
+                            }
+                            @fflush($fp);
                         }
                         flock($fp, LOCK_UN);
                     }

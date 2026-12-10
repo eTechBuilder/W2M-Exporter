@@ -21,6 +21,10 @@ class Mukhlesur_JSON_Converter {
         $this->end_date = $end_date;
         
         $private_export_dir = mukhlesur_get_private_exports_root();
+        if ( empty( $private_export_dir ) ) {
+            $this->export_dir = '';
+            return;
+        }
         $this->export_dir = $private_export_dir . '/' . $batch_id;
         
         if ( ! file_exists( $this->export_dir ) ) {
@@ -381,7 +385,7 @@ class Mukhlesur_JSON_Converter {
             );
             
             // JSON_INVALID_UTF8_SUBSTITUTE prevents json_encode from returning false on broken Bengali strings
-            if ( file_put_contents( $full_dest_dir . '/' . $file_name, json_encode( $tiptap_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) ) === false ) {
+            if ( ! mukhlesur_write_file_atomically( $full_dest_dir . '/' . $file_name, json_encode( $tiptap_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) ) ) {
                 return new WP_Error( 'disk_write_failed', 'Failed to write post TipTap JSON file (disk may be full).' );
             }
         }
@@ -395,7 +399,7 @@ class Mukhlesur_JSON_Converter {
             // Use offset in filename if custom so we don't mix up exports
             $batch_file_name = 'posts_batch_' . $this->offset . '.json';
             $db_json = array('posts' => $batch_metadata);
-            if ( file_put_contents( $meta_folder . '/' . $batch_file_name, json_encode( $db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) ) === false ) {
+            if ( ! mukhlesur_write_file_atomically( $meta_folder . '/' . $batch_file_name, json_encode( $db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE ) ) ) {
                 return new WP_Error( 'disk_write_failed', 'Failed to write post metadata batch file (disk may be full).' );
             }
         }

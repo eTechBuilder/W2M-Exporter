@@ -39,10 +39,13 @@ function mukhlesur_update_manifest_state($batch_id, $item_key, $status, $extra_d
                     $manifest_data['items'][$item_key] = array_merge($manifest_data['items'][$item_key], $extra_data);
                 }
                 $encoded = wp_json_encode($manifest_data, JSON_PRETTY_PRINT);
-                if ($encoded !== false) {
-                    ftruncate($fp, 0);
+                if ($encoded !== false && ftruncate($fp, 0) !== false) {
                     rewind($fp);
-                    fwrite($fp, $encoded);
+                    $expected_len = strlen($encoded);
+                    $written = fwrite($fp, $encoded);
+                    if ($written !== false && $written === $expected_len) {
+                        @fflush($fp);
+                    }
                 }
             }
             @flock($fp, LOCK_UN);
@@ -382,12 +385,18 @@ function mukhlesur_ajax_init_manifest() {
         wp_send_json_error( 'No batch ID' );
     }
     
-    $batch_dir = mukhlesur_get_private_batch_dir($batch_id);
-    
-    if ( ! file_exists( $batch_dir ) ) {
-        wp_mkdir_p( $batch_dir );
+    $private_root = mukhlesur_get_private_exports_root();
+    if ( empty( $private_root ) ) {
+        wp_send_json_error( 'Export vault directory is not writable.' );
     }
-    mukhlesur_protect_directory( $batch_dir );
+    $batch_dir = $private_root . '/' . $batch_id;
+    
+    if ( ! file_exists( $batch_dir ) && ! wp_mkdir_p( $batch_dir ) ) {
+        wp_send_json_error( 'Failed to create batch directory.' );
+    }
+    if ( ! mukhlesur_protect_directory( $batch_dir ) ) {
+        wp_send_json_error( 'Failed to write directory protection files.' );
+    }
     
     $manifest_path = $batch_dir . '/manifest.json';
     
@@ -401,10 +410,10 @@ function mukhlesur_ajax_init_manifest() {
             'items' => array()
         );
         
-        // Atomic Write
-        $temp_path = $manifest_path . '.tmp';
-        file_put_contents( $temp_path, wp_json_encode( $initial_state, JSON_PRETTY_PRINT ) );
-        rename( $temp_path, $manifest_path );
+        $encoded = wp_json_encode( $initial_state, JSON_PRETTY_PRINT );
+        if ( $encoded === false || ! mukhlesur_write_file_atomically( $manifest_path, $encoded ) ) {
+            wp_send_json_error( 'Failed to initialize manifest.json (disk may be full).' );
+        }
     }
     
     wp_send_json_success( 'Manifest initialized' );

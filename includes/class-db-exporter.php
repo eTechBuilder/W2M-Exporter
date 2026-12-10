@@ -24,6 +24,10 @@ class Mukhlesur_DB_Exporter {
         $this->extensions = $extensions;
         
         $private_export_dir = mukhlesur_get_private_exports_root();
+        if ( empty( $private_export_dir ) ) {
+            $this->export_dir = '';
+            return;
+        }
         $this->export_dir = $private_export_dir . '/' . $batch_id;
         if ( ! file_exists( $this->export_dir ) ) {
             wp_mkdir_p( $this->export_dir );
@@ -114,7 +118,7 @@ class Mukhlesur_DB_Exporter {
                 }
                 
                 $db_json['users'] = $users_data;
-                if ( file_put_contents( $db_folder . '/users_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                if ( ! mukhlesur_write_file_atomically( $db_folder . '/users_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) ) {
                     return new WP_Error( 'disk_write_failed', 'Failed to write users export file (disk may be full).' );
                 }
                 
@@ -204,7 +208,7 @@ class Mukhlesur_DB_Exporter {
                 );
             }
             $db_json['terms'] = $terms_data;
-            if ( file_put_contents( $db_folder . '/terms.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+            if ( ! mukhlesur_write_file_atomically( $db_folder . '/terms.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) ) {
                 return new WP_Error( 'disk_write_failed', 'Failed to write terms export file (disk may be full).' );
             }
             
@@ -238,7 +242,7 @@ class Mukhlesur_DB_Exporter {
                 array('key' => 'timezone', 'value' => $opt_map['timezone_string'] ?? 'UTC')
             );
             $db_json['settings'] = $settings_data;
-            if ( file_put_contents( $db_folder . '/settings.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+            if ( ! mukhlesur_write_file_atomically( $db_folder . '/settings.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) ) {
                 return new WP_Error( 'disk_write_failed', 'Failed to write settings export file (disk may be full).' );
             }
             
@@ -286,7 +290,7 @@ class Mukhlesur_DB_Exporter {
                 );
             }
             $db_json['menus'] = $menus_data;
-            if ( file_put_contents( $db_folder . '/menus.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+            if ( ! mukhlesur_write_file_atomically( $db_folder . '/menus.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) ) {
                 return new WP_Error( 'disk_write_failed', 'Failed to write menus export file (disk may be full).' );
             }
             
@@ -401,7 +405,7 @@ class Mukhlesur_DB_Exporter {
                 }
                 
                 $db_json['media'] = $media_data;
-                if ( file_put_contents( $db_folder . '/media_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
+                if ( ! mukhlesur_write_file_atomically( $db_folder . '/media_part' . $this->offset . '.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) ) {
                     return new WP_Error( 'disk_write_failed', 'Failed to write media meta export file (disk may be full).' );
                 }
                 
@@ -431,10 +435,48 @@ class Mukhlesur_DB_Exporter {
             }
         }
         
-        // 6. Export Redirects (Redirection plugin or RankMath Redirections)
+        // 6. Export Redirects (Incremental JSON streaming to keep memory constant on large sites)
         elseif ( $this->current_table === 'redirects' ) {
-            $redirects_data = array();
-            $seen_sources = array();
+            $seen_sources   = array();
+            $redirect_count = 0;
+            $final_path     = $db_folder . '/redirects.json';
+            $tmp_path       = $final_path . '.tmp.' . uniqid( '', true );
+            $fp             = @fopen( $tmp_path, 'wb' );
+            if ( ! is_resource( $fp ) ) {
+                return new WP_Error( 'disk_write_failed', 'Failed to open redirects export file for writing.' );
+            }
+
+            $stream_write = function( $chunk ) use ( $fp ) {
+                $len = strlen( $chunk );
+                $written = 0;
+                while ( $written < $len ) {
+                    $b = @fwrite( $fp, substr( $chunk, $written ) );
+                    if ( $b === false || $b === 0 ) {
+                        return false;
+                    }
+                    $written += $b;
+                }
+                return true;
+            };
+
+            if ( ! $stream_write( '{"redirects":[' ) ) {
+                @fclose( $fp );
+                @unlink( $tmp_path );
+                return new WP_Error( 'disk_write_failed', 'Failed to write redirects export header.' );
+            }
+
+            $write_item = function( $item ) use ( $stream_write, &$redirect_count ) {
+                $encoded = json_encode( $item, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+                if ( $encoded === false ) {
+                    return true;
+                }
+                $prefix = ( $redirect_count > 0 ) ? ',' : '';
+                if ( ! $stream_write( $prefix . $encoded ) ) {
+                    return false;
+                }
+                $redirect_count++;
+                return true;
+            };
 
             $redirection_table = $wpdb->prefix . 'redirection_items';
             if ( $wpdb->get_var( $wpdb->prepare("SHOW TABLES LIKE %s", $redirection_table) ) === $redirection_table ) {
@@ -449,15 +491,22 @@ class Mukhlesur_DB_Exporter {
                     foreach ($rows as $r) {
                         $src = '/' . ltrim(trim((string)$r->url), '/');
                         $tgt = trim((string)$r->action_data);
-                        if ($src && $tgt && !isset($seen_sources[$src])) {
-                            $seen_sources[$src] = true;
-                            $redirects_data[] = array(
+                        $key = md5($src);
+                        if ($src && $tgt && !isset($seen_sources[$key])) {
+                            $seen_sources[$key] = true;
+                            $ok = $write_item( array(
                                 'source_path' => $src,
                                 'target_path' => $tgt,
                                 'status_code' => in_array((int)$r->action_code, array(301, 302, 307, 308)) ? (int)$r->action_code : 301
-                            );
+                            ) );
+                            if ( ! $ok ) {
+                                @fclose( $fp );
+                                @unlink( $tmp_path );
+                                return new WP_Error( 'disk_write_failed', 'Failed while streaming redirects export (disk may be full).' );
+                            }
                         }
                     }
+                    $wpdb->flush();
                     $r_offset += $r_limit;
                 } while ( count($rows) === $r_limit );
             }
@@ -480,31 +529,46 @@ class Mukhlesur_DB_Exporter {
                             foreach ($sources as $s) {
                                 $pat = is_array($s) ? ($s['pattern'] ?? '') : '';
                                 $src = '/' . ltrim(trim((string)$pat), '/');
-                                if ($src !== '/' && !isset($seen_sources[$src])) {
-                                    $seen_sources[$src] = true;
-                                    $redirects_data[] = array(
+                                $key = md5($src);
+                                if ($src !== '/' && !isset($seen_sources[$key])) {
+                                    $seen_sources[$key] = true;
+                                    $ok = $write_item( array(
                                         'source_path' => $src,
                                         'target_path' => $tgt,
                                         'status_code' => in_array((int)$r->header_code, array(301, 302, 307, 308)) ? (int)$r->header_code : 301
-                                    );
+                                    ) );
+                                    if ( ! $ok ) {
+                                        @fclose( $fp );
+                                        @unlink( $tmp_path );
+                                        return new WP_Error( 'disk_write_failed', 'Failed while streaming RankMath redirects (disk may be full).' );
+                                    }
                                 }
                             }
                         }
                     }
+                    $wpdb->flush();
                     $r_offset += $r_limit;
                 } while ( count($rows) === $r_limit );
             }
 
-            $db_json['redirects'] = $redirects_data;
-            if ( file_put_contents( $db_folder . '/redirects.json', json_encode($db_json, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ) === false ) {
-                return new WP_Error( 'disk_write_failed', 'Failed to write redirects export file (disk may be full).' );
+            if ( ! $stream_write( ']}' ) ) {
+                @fclose( $fp );
+                @unlink( $tmp_path );
+                return new WP_Error( 'disk_write_failed', 'Failed to finalize redirects export file.' );
             }
+            @fflush( $fp );
+            @fclose( $fp );
+            if ( ! @rename( $tmp_path, $final_path ) ) {
+                @unlink( $tmp_path );
+                return new WP_Error( 'disk_write_failed', 'Failed to rename redirects export file.' );
+            }
+            @chmod( $final_path, 0640 );
 
             return array(
                 'is_done' => true,
                 'next_offset' => 0,
-                'processed' => count($redirects_data),
-                'total' => count($redirects_data)
+                'processed' => $redirect_count,
+                'total' => $redirect_count
             );
         }
 
