@@ -34,6 +34,10 @@ class Mukhlesur_Media_Processor {
     
     public function process() {
         global $wpdb;
+
+        if ( empty( $this->export_dir ) ) {
+            return new WP_Error( 'invalid_export_dir', 'Invalid or unwritable export directory.' );
+        }
         
         $mime_clause = "post_mime_type LIKE 'image/%'";
         if (!empty($this->extensions)) {
@@ -53,11 +57,20 @@ class Mukhlesur_Media_Processor {
         
         $filter_clause = "";
         if ($this->filterType === 'year') {
-            $filter_clause = $wpdb->prepare(" AND YEAR(post_date) = %d", intval($this->filterVal));
+            $year = intval($this->filterVal);
+            $filter_clause = $wpdb->prepare(" AND post_date >= %s AND post_date < %s", sprintf('%04d-01-01 00:00:00', $year), sprintf('%04d-01-01 00:00:00', $year + 1));
         } elseif ($this->filterType === 'month') {
             $parts = explode('-', $this->filterVal);
             if (count($parts) === 2) {
-                $filter_clause = $wpdb->prepare(" AND YEAR(post_date) = %d AND MONTH(post_date) = %d", intval($parts[0]), intval($parts[1]));
+                $y = intval($parts[0]);
+                $m = intval($parts[1]);
+                if ($m >= 1 && $m <= 12) {
+                    $start = sprintf('%04d-%02d-01 00:00:00', $y, $m);
+                    $next_y = ($m === 12) ? $y + 1 : $y;
+                    $next_m = ($m === 12) ? 1 : $m + 1;
+                    $end = sprintf('%04d-%02d-01 00:00:00', $next_y, $next_m);
+                    $filter_clause = $wpdb->prepare(" AND post_date >= %s AND post_date < %s", $start, $end);
+                }
             }
         }
         
@@ -77,10 +90,13 @@ class Mukhlesur_Media_Processor {
         $map_file = $this->export_dir . '/media_map.json';
         $new_media_map_entries = array();
         
+        $upload_dir_info = wp_upload_dir();
+        $uploads_basedir = ! empty( $upload_dir_info['basedir'] ) ? $upload_dir_info['basedir'] : '';
+
         foreach ( $attachments as $attachment ) {
             $file_path = get_attached_file( $attachment->ID ); // Gets the original size only, skips thumbnails
             
-            if ( $file_path && file_exists( $file_path ) ) {
+            if ( $file_path && file_exists( $file_path ) && $uploads_basedir && mukhlesur_validate_path_containment( $file_path, $uploads_basedir ) ) {
                 $file_info = pathinfo( $file_path );
                 $ext = isset( $file_info['extension'] ) ? strtolower( $file_info['extension'] ) : '';
                 $base_name = $file_info['filename'];
@@ -189,9 +205,12 @@ class Mukhlesur_Media_Processor {
                         }
                     }
                     
-                    ftruncate($fp, 0);
-                    fseek($fp, 0);
-                    fwrite($fp, json_encode($latest_map));
+                    $encoded_map = json_encode($latest_map, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE);
+                    if ($encoded_map !== false) {
+                        ftruncate($fp, 0);
+                        fseek($fp, 0);
+                        fwrite($fp, $encoded_map);
+                    }
                     
                     flock($fp, LOCK_UN);
                 } else {
@@ -242,9 +261,12 @@ class Mukhlesur_Media_Processor {
                                 }
                                 @unlink($p_file);
                             }
-                            ftruncate($fp, 0);
-                            fseek($fp, 0);
-                            fwrite($fp, json_encode($latest_map));
+                            $encoded_map = json_encode($latest_map, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE);
+                            if ($encoded_map !== false) {
+                                ftruncate($fp, 0);
+                                fseek($fp, 0);
+                                fwrite($fp, $encoded_map);
+                            }
                         }
                         flock($fp, LOCK_UN);
                     }

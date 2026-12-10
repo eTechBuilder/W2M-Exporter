@@ -105,7 +105,8 @@ jQuery(document).ready(function($) {
     }
 
     function generateBatchId(comp, maxS, ext) {
-        let extStr = ext ? ext.replace(/,/g, '_').replace(/ /g, '') : 'none';
+        let extStr = ext ? ext.replace(/,/g, '_').replace(/[^a-zA-Z0-9_]/g, '') : 'none';
+        if (!extStr) extStr = 'none';
         let date = new Date();
         let yyyy = date.getFullYear();
         let mm = String(date.getMonth() + 1).padStart(2, '0');
@@ -113,8 +114,9 @@ jQuery(document).ready(function($) {
         let hh = String(date.getHours()).padStart(2, '0');
         let min = String(date.getMinutes()).padStart(2, '0');
         let sec = String(date.getSeconds()).padStart(2, '0');
+        let rand = Math.random().toString(36).slice(2, 6);
         
-        return `${comp}-${maxS}-${extStr}-${yyyy}${mm}${dd}-${hh}${min}${sec}`;
+        return `${comp}-${maxS}-${extStr}-${yyyy}${mm}${dd}-${hh}${min}${sec}-${rand}`;
     }
 
     function saveState() {
@@ -307,27 +309,45 @@ jQuery(document).ready(function($) {
                         $('#status-combined').text('Partially Zipped ⚠️').css('color', '#dba617');
                     }
                     
+                    let $dlArea = $('#download-area-combined').empty();
                     if (data.posts && data.posts.is_zipped) {
                         $('#progress-posts').css('width', '100%');
                         $('#count-posts').text('Done');
                         
                         data.posts.zip_urls.forEach(function(zItem, index) {
                             let partText = data.posts.zip_urls.length > 1 ? ' Part ' + (index+1) : '';
-                            html += '<a href="' + zItem.url + '" class="button button-primary btn-download-zip" data-folder="posts" style="margin-right: 5px; background: #2271b1; color: white;" target="_blank">Download Post JSON (R2)' + partText + ' 📦</a>';
+                            $dlArea.append($('<a>', {
+                                href: zItem.url,
+                                'class': 'button button-primary btn-download-zip',
+                                'data-folder': 'posts',
+                                target: '_blank',
+                                style: 'margin-right: 5px; background: #2271b1; color: white;'
+                            }).text('Download Post JSON (R2)' + partText + ' 📦'));
                         });
-                        html += `<button class="button btn-delete-zip" data-folder="posts" style="color: #d63638; border-color: #d63638; margin-right: 15px;">Delete 🗑️</button>`;
+                        $dlArea.append($('<button>', {
+                            'class': 'button btn-delete-zip',
+                            'data-folder': 'posts',
+                            style: 'color: #d63638; border-color: #d63638; margin-right: 15px;'
+                        }).text('Delete 🗑️'));
                     }
                     
                     if (data.db && data.db.is_zipped) {
                         data.db.zip_urls.forEach(function(zItem, index) {
                             let partText = data.db.zip_urls.length > 1 ? ' Part ' + (index+1) : '';
-                            html += '<a href="' + zItem.url + '" class="button button-primary btn-download-zip" data-folder="db" style="margin-right: 5px; background: #00a32a; border-color: #008a23; color: white;" target="_blank">Download Database (D1)' + partText + ' 📦</a>';
+                            $dlArea.append($('<a>', {
+                                href: zItem.url,
+                                'class': 'button button-primary btn-download-zip',
+                                'data-folder': 'db',
+                                target: '_blank',
+                                style: 'margin-right: 5px; background: #00a32a; border-color: #008a23; color: white;'
+                            }).text('Download Database (D1)' + partText + ' 📦'));
                         });
-                        html += `<button class="button btn-delete-zip" data-folder="db" style="color: #d63638; border-color: #d63638;">Delete 🗑️</button>`;
+                        $dlArea.append($('<button>', {
+                            'class': 'button btn-delete-zip',
+                            'data-folder': 'db',
+                            style: 'color: #d63638; border-color: #d63638;'
+                        }).text('Delete 🗑️'));
                     }
-                    
-                    
-                    $('#download-area-combined').html(html);
                 } else {
                     // Reset UI if nothing is zipped
                     $('#download-area-combined').empty();

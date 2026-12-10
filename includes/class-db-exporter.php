@@ -43,6 +43,10 @@ class Mukhlesur_DB_Exporter {
     
     public function process() {
         global $wpdb;
+
+        if ( empty( $this->export_dir ) ) {
+            return new WP_Error( 'invalid_export_dir', 'Invalid or unwritable export directory.' );
+        }
         
         $db_folder = $this->export_dir . '/db';
         if ( !file_exists($db_folder) ) {

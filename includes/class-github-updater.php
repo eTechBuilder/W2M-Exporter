@@ -26,7 +26,31 @@ class Mukhlesur_GitHub_Updater {
         add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'check_for_update' ) );
         add_filter( 'plugins_api', array( $this, 'plugin_info' ), 20, 3 );
         add_filter( 'upgrader_source_selection', array( $this, 'fix_source_folder_name' ), 10, 4 );
+        add_filter( 'upgrader_pre_download', array( $this, 'verify_download_host' ), 10, 3 );
         add_action( 'upgrader_process_complete', array( $this, 'clear_cache' ), 10, 2 );
+    }
+
+    /**
+     * Restrict download URLs to trusted GitHub hosts over HTTPS.
+     */
+    private function is_allowed_github_url( $url ) {
+        $parsed = wp_parse_url( $url );
+        if ( empty( $parsed['scheme'] ) || strtolower( $parsed['scheme'] ) !== 'https' || empty( $parsed['host'] ) ) {
+            return false;
+        }
+        $host = strtolower( $parsed['host'] );
+        $allowed_hosts = array( 'github.com', 'api.github.com', 'objects.githubusercontent.com', 'codeload.github.com' );
+        return in_array( $host, $allowed_hosts, true );
+    }
+
+    /**
+     * Enforce trusted GitHub host before WordPress downloads the update package.
+     */
+    public function verify_download_host( $reply, $package, $upgrader ) {
+        if ( ! empty( $package ) && strpos( $package, $this->github_repo ) !== false && ! $this->is_allowed_github_url( $package ) ) {
+            return new WP_Error( 'untrusted_update_source', 'Update package URL is not from an allowed GitHub host.' );
+        }
+        return $reply;
     }
 
     /**
@@ -80,7 +104,7 @@ class Mukhlesur_GitHub_Updater {
             }
         }
 
-        if ( empty( $download_url ) ) {
+        if ( empty( $download_url ) || ! $this->is_allowed_github_url( $download_url ) ) {
             set_transient( $this->transient_key, 'none', 30 * MINUTE_IN_SECONDS );
             return false;
         }

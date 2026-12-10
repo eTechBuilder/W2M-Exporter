@@ -34,6 +34,10 @@ class Mukhlesur_JSON_Converter {
     
     public function process() {
         global $wpdb;
+
+        if ( empty( $this->export_dir ) ) {
+            return new WP_Error( 'invalid_export_dir', 'Invalid or unwritable export directory.' );
+        }
         
         $where = "post_type IN ('post', 'page') AND post_status IN ('publish', 'draft')";
         if ( !empty($this->start_date) && !empty($this->end_date) ) {
@@ -339,7 +343,7 @@ class Mukhlesur_JSON_Converter {
                 'sub_title'      => $sub_title,
                 'slug'           => $p->post_name ?: 'post-' . $p->ID,
                 'legacy_path'    => $legacy_path,
-                'content'        => $content,
+                'content'        => wp_kses_post( $content ),
                 'format'         => $format,
                 'created_at'     => $created_iso,
                 'published_at'   => $created_iso,

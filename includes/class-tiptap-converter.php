@@ -10,21 +10,20 @@ class Mukhlesur_TipTap_Converter {
             return array( 'type' => 'doc', 'content' => array() );
         }
         
-        // Wrap in a div and add UTF-8 declaration to ensure correct parsing
-        $wrapped_html = '<?xml encoding="utf-8" ?><div>' . $html . '</div>';
+        // Wrap in <body> so stray closing </div> tags in legacy WP posts never truncate remaining content
+        $wrapped_html = '<?xml encoding="utf-8" ?><html><body>' . $html . '</body></html>';
         
         $dom = new DOMDocument();
         libxml_use_internal_errors( true );
-        // Parse as HTML5-ish
         $dom->loadHTML( $wrapped_html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD );
         libxml_clear_errors();
         
-        $divs = $dom->getElementsByTagName('div');
-        if ( $divs->length === 0 ) {
+        $bodies = $dom->getElementsByTagName('body');
+        if ( $bodies->length === 0 ) {
             return array( 'type' => 'doc', 'content' => array() );
         }
         
-        $wrapper = $divs->item(0);
+        $wrapper = $bodies->item(0);
         $content = self::parse_node( $wrapper );
         
         $clean_content = self::normalize_blocks( $content );
@@ -33,6 +32,29 @@ class Mukhlesur_TipTap_Converter {
             'type' => 'doc',
             'content' => $clean_content
         );
+    }
+
+    private static function sanitize_url( $url, $allowed_schemes = array( 'http', 'https' ) ) {
+        $url = trim( (string) $url );
+        if ( $url === '' ) {
+            return '';
+        }
+        // Preserve Mukhlesur media token paths (e.g. MUKHLESUR_R2_URL/media/...)
+        if ( defined( 'MUKHLESUR_MEDIA_TOKEN' ) && strpos( $url, MUKHLESUR_MEDIA_TOKEN . '/' ) === 0 ) {
+            return $url;
+        }
+        // Allow safe relative paths and anchor links
+        if ( $url[0] === '/' || $url[0] === '#' ) {
+            if ( strpos( $url, '//' ) === 0 ) {
+                return esc_url_raw( 'https:' . $url, $allowed_schemes );
+            }
+            return $url;
+        }
+        // Reject dangerous schemes (javascript:, data:, vbscript:) completely
+        if ( preg_match( '/^[a-zA-Z][a-zA-Z0-9+\-.]*:/', $url ) ) {
+            return esc_url_raw( $url, $allowed_schemes );
+        }
+        return '';
     }
     
     private static function normalize_blocks( $children ) {
@@ -208,14 +230,17 @@ class Mukhlesur_TipTap_Converter {
                         $node_data = array( 'type' => 'horizontalRule' );
                         break;
                     case 'img':
-                        $node_data = array(
-                            'type' => 'image',
-                            'attrs' => array(
-                                'src' => wp_kses_bad_protocol($child->getAttribute('src'), array('http', 'https')),
-                                'alt' => $child->getAttribute('alt') ?: null,
-                                'title' => $child->getAttribute('title') ?: null
-                            )
-                        );
+                        $src = self::sanitize_url( $child->getAttribute('src'), array('http', 'https') );
+                        if ( $src !== '' ) {
+                            $node_data = array(
+                                'type' => 'image',
+                                'attrs' => array(
+                                    'src' => $src,
+                                    'alt' => $child->getAttribute('alt') ?: null,
+                                    'title' => $child->getAttribute('title') ?: null
+                                )
+                            );
+                        }
                         break;
                     case 'figure':
                     case 'div':
@@ -256,7 +281,10 @@ class Mukhlesur_TipTap_Converter {
                         $node_data['content'] = self::normalize_blocks( $children );
                         break;
                     case 'iframe':
-                        $src = wp_kses_bad_protocol($child->getAttribute('src'), array('http', 'https'));
+                        $src = self::sanitize_url( $child->getAttribute('src'), array('http', 'https') );
+                        if ( $src === '' ) {
+                            break;
+                        }
                         $host = strtolower( (string) wp_parse_url( $src, PHP_URL_HOST ) );
                         $is_allowed = false;
                         $allowed_domains = array('youtube.com', 'youtu.be', 'vimeo.com', 'twitter.com', 'x.com', 'facebook.com', 'spotify.com', 'threads.net', 'linkedin.com', 'instagram.com', 'mahfil.net', 'dailymotion.com', 'pinterest.com');
@@ -359,15 +387,19 @@ class Mukhlesur_TipTap_Converter {
                         }
                         break;
                     case 'a':
-                        $href = wp_kses_bad_protocol($child->getAttribute('href'), array('http', 'https', 'mailto', 'tel'));
-                        $target = $child->getAttribute('target') ?: '_blank';
-                        $new_marks[] = array(
-                            'type' => 'link',
-                            'attrs' => array(
-                                'href' => $href,
-                                'target' => $target
-                            )
-                        );
+                        $href = self::sanitize_url( $child->getAttribute('href'), array('http', 'https', 'mailto', 'tel') );
+                        $raw_target = $child->getAttribute('target');
+                        $target = in_array( $raw_target, array( '_blank', '_self' ), true ) ? $raw_target : '_blank';
+                        if ( $href !== '' ) {
+                            $new_marks[] = array(
+                                'type' => 'link',
+                                'attrs' => array(
+                                    'href'   => $href,
+                                    'target' => $target,
+                                    'rel'    => 'noopener noreferrer',
+                                )
+                            );
+                        }
                         $children = self::parse_node( $child, $new_marks, true );
                         if ( ! empty( $children ) ) {
                             $content = array_merge( $content, $children );

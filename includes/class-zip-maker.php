@@ -53,8 +53,11 @@ class Mukhlesur_Zip_Maker {
             @set_time_limit( 0 );
         }
         
-        if ( empty($this->target_dir) || ! file_exists( $this->target_dir ) ) {
-            // Already zipped or doesn't exist
+        if ( empty( $this->target_dir ) ) {
+            return new WP_Error( 'invalid_target_dir', 'Invalid ZIP target directory.' );
+        }
+        if ( ! file_exists( $this->target_dir ) ) {
+            // Nothing to zip for this folder
             return array('is_done' => true, 'zip_urls' => array());
         }
         
@@ -155,7 +158,7 @@ class Mukhlesur_Zip_Maker {
         // Save the current state of zip
         $zip->close();
         
-        if ($processed < $limit) {
+        if ( ($this->offset + $limit) >= count($all_files) ) {
             // Processing is fully complete
             // Clear stat cache to ensure we get fresh filesize after ZipArchive close
             clearstatcache();
@@ -170,34 +173,23 @@ class Mukhlesur_Zip_Maker {
                 if ( file_exists($zfile) ) {
                     $hash = hash_file('sha256', $zfile);
                     $size = filesize($zfile);
+                    @chmod($zfile, 0640);
                 }
                 
+                $dl_nonce = wp_create_nonce('mukhlesur_dl_' . $this->batch_id . '_' . basename($zfile));
                 $zip_urls[] = array(
-                    'url' => admin_url('admin-ajax.php?action=mukhlesur_download_zip&batch_id=' . $this->batch_id . '&file=' . basename($zfile) . '&_wpnonce=' . wp_create_nonce('mukhlesur_exporter_nonce')),
+                    'url' => admin_url('admin-ajax.php?action=mukhlesur_download_zip&batch_id=' . $this->batch_id . '&file=' . basename($zfile) . '&_wpnonce=' . $dl_nonce),
                     'hash' => $hash,
                     'size_bytes' => $size
                 );
             }
             
-            // Remove the unbounded hash collection loop from here since it's collected progressively
-            // CRITICAL FIX: Prevent Data Breach!
-            // Delete the target directory now that everything is zipped
+            // Delete the target directory now that everything is zipped (symlink-safe)
             if ( $this->target_dir !== $this->private_batch_dir ) {
                 @unlink($file_list_json);
-                $cleanup_files = new RecursiveIteratorIterator(
-                    new RecursiveDirectoryIterator( $this->target_dir, RecursiveDirectoryIterator::SKIP_DOTS ),
-                    RecursiveIteratorIterator::CHILD_FIRST
-                );
-                
-                foreach ( $cleanup_files as $file ) {
-                    $path = $file->getRealPath();
-                    if ( $file->isDir() ) {
-                        @rmdir($path);
-                    } else {
-                        @unlink($path);
-                    }
+                if ( function_exists('mukhlesur_delete_dir_safely') ) {
+                    mukhlesur_delete_dir_safely( $this->target_dir );
                 }
-                @rmdir($this->target_dir); // Remove the target folder itself
             }
             
             return array(

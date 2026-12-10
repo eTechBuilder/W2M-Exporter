@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.1.2
+ * Version: 2.2.0
  * Requires at least: 5.6
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.1.2' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.0' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
@@ -67,8 +67,8 @@ function mukhlesur_exporter_admin_page() {
 // Load AJAX Handlers
 require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/ajax-handler.php';
 
-// Load GitHub Auto-Updater in WP Admin
-if ( is_admin() ) {
+// Load GitHub Auto-Updater in WP Admin and WP-Cron
+if ( is_admin() || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
     require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/class-github-updater.php';
     new Mukhlesur_GitHub_Updater( __FILE__, MUKHLESUR_EXPORTER_VERSION, MUKHLESUR_GITHUB_REPO );
 }
@@ -95,23 +95,8 @@ function mukhlesur_do_cleanup() {
     $now = time();
     $seventy_two_hours = 72 * 3600;
     
-    // Helper to recursively delete directory
-    $delete_dir = function($dir) {
-        if (!file_exists($dir)) return;
-        $cleanup_files = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator( $dir, RecursiveDirectoryIterator::SKIP_DOTS ),
-            RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ( $cleanup_files as $file ) {
-            $path = $file->getRealPath();
-            if ( $file->isDir() ) {
-                @rmdir($path);
-            } else {
-                @unlink($path);
-            }
-        }
-        @rmdir($dir);
-    };
+    // Symlink-safe recursive directory delete (never follows symlinks to external files)
+    $delete_dir = 'mukhlesur_delete_dir_safely';
 
     $cleanup_dirs = array( $export_dir, $private_export_dir );
     foreach ( $cleanup_dirs as $scan_dir ) {
@@ -138,6 +123,44 @@ function mukhlesur_do_cleanup() {
             }
         }
     }
+
+    // Independently clean up any orphan ZIPs older than 72 hours by their own filemtime
+    $zips_dir = $private_export_dir . '/zips';
+    if ( file_exists( $zips_dir ) ) {
+        $glob_dir = str_replace('\\', '/', $zips_dir);
+        $all_zips = glob( $glob_dir . '/*.zip' );
+        if ( ! empty( $all_zips ) ) {
+            foreach ( $all_zips as $zip_file ) {
+                if ( is_file( $zip_file ) && ! is_link( $zip_file ) && ( $now - @filemtime( $zip_file ) >= $seventy_two_hours ) ) {
+                    @unlink( $zip_file );
+                }
+            }
+        }
+    }
+}
+
+function mukhlesur_delete_dir_safely( $dir ) {
+    if ( ! file_exists( $dir ) && ! is_link( $dir ) ) return 0;
+    if ( is_link( $dir ) ) {
+        return @unlink( $dir ) ? 1 : 0;
+    }
+    $deleted = 0;
+    $cleanup_files = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator( $dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ( $cleanup_files as $file ) {
+        $path = $file->getPathname();
+        if ( $file->isLink() ) {
+            if ( @unlink( $path ) ) $deleted++;
+        } elseif ( $file->isDir() ) {
+            @rmdir( $path );
+        } else {
+            if ( @unlink( $path ) ) $deleted++;
+        }
+    }
+    @rmdir( $dir );
+    return $deleted;
 }
 
 // --- Security Helpers ---

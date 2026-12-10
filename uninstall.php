@@ -14,9 +14,13 @@ wp_clear_scheduled_hook( 'mukhlesur_cleanup_cron' );
 global $wpdb;
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_mukhlesur_gh_upd_%' OR option_name LIKE '_transient_timeout_mukhlesur_gh_upd_%'" );
 
-// Helper to recursively remove a directory
+// Symlink-safe helper to recursively remove a directory
 $mukhlesur_rmdir = function( $dir ) {
-    if ( ! file_exists( $dir ) ) {
+    if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
+        return;
+    }
+    if ( is_link( $dir ) ) {
+        @unlink( $dir );
         return;
     }
     $it = new RecursiveIteratorIterator(
@@ -24,8 +28,10 @@ $mukhlesur_rmdir = function( $dir ) {
         RecursiveIteratorIterator::CHILD_FIRST
     );
     foreach ( $it as $file ) {
-        $path = $file->getRealPath();
-        if ( $file->isDir() ) {
+        $path = $file->getPathname();
+        if ( $file->isLink() ) {
+            @unlink( $path );
+        } elseif ( $file->isDir() ) {
             @rmdir( $path );
         } else {
             @unlink( $path );
