@@ -124,7 +124,7 @@ class Mukhlesur_Zip_Maker {
                 $part_num++;
                 $zip_filename = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '_part' . $part_num . '.zip';
                 $zip = new ZipArchive();
-                if ( $zip->open( $zip_filename, ZipArchive::CREATE ) !== true ) {
+                if ( $zip->open( $zip_filename, ZipArchive::CREATE | ZipArchive::OVERWRITE ) !== true ) {
                     return false;
                 }
                 $current_raw_size = 0;
