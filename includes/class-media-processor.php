@@ -125,6 +125,7 @@ class Mukhlesur_Media_Processor {
                 }
                 
                 // Copy/Compress file to export directory
+                $file_saved = false;
                 if ( $is_image && ( $this->compression === 'webp' || $this->compression === 'avif' ) ) {
                     $editor = wp_get_image_editor( $file_path );
                     if ( ! is_wp_error( $editor ) ) {
@@ -132,15 +133,21 @@ class Mukhlesur_Media_Processor {
                         if ( is_wp_error( $saved ) ) {
                             // Fallback to original if editor save fails
                             $new_name = $base_name . '-' . $attachment->ID . ( $ext !== '' ? '.' . $ext : '' );
-                            copy( $file_path, $full_dest_dir . '/' . $new_name );
+                            $file_saved = @copy( $file_path, $full_dest_dir . '/' . $new_name );
+                        } else {
+                            $file_saved = true;
                         }
                     } else {
                         // Fallback to original if editor initialization fails
                         $new_name = $base_name . '-' . $attachment->ID . ( $ext !== '' ? '.' . $ext : '' );
-                        copy( $file_path, $full_dest_dir . '/' . $new_name );
+                        $file_saved = @copy( $file_path, $full_dest_dir . '/' . $new_name );
                     }
                 } else {
-                    copy( $file_path, $full_dest_dir . '/' . $new_name );
+                    $file_saved = @copy( $file_path, $full_dest_dir . '/' . $new_name );
+                }
+
+                if ( ! $file_saved ) {
+                    continue; // Do not add missing/failed files to media_map.json
                 }
                 
                 // Save translation map for JSON Converter, securely ignoring http/https mismatches
