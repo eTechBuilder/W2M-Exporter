@@ -115,12 +115,12 @@ class Mukhlesur_Media_Processor {
                         $saved = $editor->save( $full_dest_dir . '/' . $new_name, 'image/' . $this->compression );
                         if ( is_wp_error( $saved ) ) {
                             // Fallback to original if editor save fails
-                            $new_name = $base_name . '-' . $attachment->ID . '.' . $ext;
+                            $new_name = $base_name . '-' . $attachment->ID . ( $ext !== '' ? '.' . $ext : '' );
                             copy( $file_path, $full_dest_dir . '/' . $new_name );
                         }
                     } else {
                         // Fallback to original if editor initialization fails
-                        $new_name = $base_name . '-' . $attachment->ID . '.' . $ext;
+                        $new_name = $base_name . '-' . $attachment->ID . ( $ext !== '' ? '.' . $ext : '' );
                         copy( $file_path, $full_dest_dir . '/' . $new_name );
                     }
                 } else {

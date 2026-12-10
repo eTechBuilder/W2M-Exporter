@@ -91,6 +91,8 @@ jQuery(document).ready(function($) {
             
             if (state.activeTab) {
                 switchTab(state.activeTab);
+            } else {
+                switchTab('media');
             }
             $('#current-batch-id-display').text(state.batch_id || 'Not Set');
             if (state.batch_id) {

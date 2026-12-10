@@ -89,12 +89,35 @@ $mukhlesur_avif_supported = $mukhlesur_has_gd_avif || $mukhlesur_has_imagick_avi
         </div>
 
         <h2 class="nav-tab-wrapper" id="mukhlesur-tabs">
-            <a href="#" class="nav-tab nav-tab-active" data-tab="database">Content & Database</a>
-            <a href="#" class="nav-tab" data-tab="media">Media Files</a>
+            <a href="#" class="nav-tab nav-tab-active" data-tab="media">Media Files</a>
+            <a href="#" class="nav-tab" data-tab="database">Content &amp; Database</a>
         </h2>
 
-        <!-- Tab 1: Database & Content -->
-        <div id="tab-database" class="mukhlesur-tab-content active">
+        <!-- Tab 1: Media Files -->
+        <div id="tab-media" class="mukhlesur-tab-content active">
+            <div class="mukhlesur-card">
+                <h2>🖼️ Media Export</h2>
+                <table class="form-table">
+                    <tr>
+                        <th scope="row"><label for="media_filter">Media Filter</label></th>
+                        <td>
+                            <select id="media_filter" name="media_filter">
+                                <option value="all">ALL</option>
+                                <option value="year">By Year</option>
+                                <option value="month">By Months</option>
+                            </select>
+                        </td>
+                    </tr>
+                </table>
+                <div id="media-list-container" style="margin-top:20px;">
+                    <!-- Dynamically populated via AJAX -->
+                    <p>Loading media stats...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 2: Database & Content -->
+        <div id="tab-database" class="mukhlesur-tab-content" style="display:none;">
             
             <div class="mukhlesur-card" style="border-left: 4px solid #dba617; background: #fff8e5;">
                 <h3 style="margin-top:0;">⚠️ Database Performance Notice</h3>
@@ -107,7 +130,7 @@ $mukhlesur_avif_supported = $mukhlesur_has_gd_avif || $mukhlesur_has_imagick_avi
             <div class="mukhlesur-card">
                 <h2>🗄️ Content & Database Export</h2>
                 <p class="description" style="background:#f0f6fc; border-left:3px solid #2271b1; padding:8px 12px; margin-bottom:12px;">
-                    💡 <strong>Tip:</strong> To automatically rewrite post image URLs to your compressed WebP/AVIF paths (<code>MUKHLESUR_MEDIA_TOKEN</code>), process the <strong>Media Files</strong> tab first before running Content &amp; Database Export.
+                    💡 <strong>Tip:</strong> To automatically rewrite post image URLs to your compressed WebP/AVIF paths (<code><?php echo esc_html( MUKHLESUR_MEDIA_TOKEN ); ?></code>), process the <strong>Media Files</strong> tab first before running Content &amp; Database Export.
                 </p>
                 <table class="form-table">
                     <tr>
@@ -152,29 +175,6 @@ $mukhlesur_avif_supported = $mukhlesur_has_gd_avif || $mukhlesur_has_imagick_avi
                     
                     <!-- Download buttons will be injected here -->
                     <div id="download-area-combined" style="margin-top: 15px; display: flex; gap: 10px; flex-wrap: wrap;"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Tab 2: Media Files -->
-        <div id="tab-media" class="mukhlesur-tab-content" style="display:none;">
-            <div class="mukhlesur-card">
-                <h2>🖼️ Media Export</h2>
-                <table class="form-table">
-                    <tr>
-                        <th scope="row"><label for="media_filter">Media Filter</label></th>
-                        <td>
-                            <select id="media_filter" name="media_filter">
-                                <option value="all">ALL</option>
-                                <option value="year">By Year</option>
-                                <option value="month">By Months</option>
-                            </select>
-                        </td>
-                    </tr>
-                </table>
-                <div id="media-list-container" style="margin-top:20px;">
-                    <!-- Dynamically populated via AJAX -->
-                    <p>Loading media stats...</p>
                 </div>
             </div>
         </div>
