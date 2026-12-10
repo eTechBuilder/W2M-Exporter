@@ -111,13 +111,21 @@ class Mukhlesur_GitHub_Updater {
         }
 
         if ( version_compare( $this->version, $release->version, '<' ) ) {
+            $icon_url     = plugins_url( 'assets/logo.png', $this->plugin_file );
+            $tested_up_to = version_compare( get_bloginfo( 'version' ), '7.2', '>' ) ? get_bloginfo( 'version' ) : '7.2';
+
             $plugin_data = (object) array(
                 'slug'        => $this->plugin_slug,
                 'plugin'      => $this->plugin_basename,
                 'new_version' => $release->version,
                 'url'         => $release->homepage,
                 'package'     => $release->download_url,
-                'icons'       => array(),
+                'tested'      => $tested_up_to,
+                'icons'       => array(
+                    '1x'      => $icon_url,
+                    '2x'      => $icon_url,
+                    'default' => $icon_url,
+                ),
                 'banners'     => array(),
             );
             $transient->response[ $this->plugin_basename ] = $plugin_data;
@@ -147,6 +155,9 @@ class Mukhlesur_GitHub_Updater {
         }
         $local_data = get_plugin_data( $this->plugin_file );
 
+        $icon_url     = plugins_url( 'assets/logo.png', $this->plugin_file );
+        $tested_up_to = version_compare( get_bloginfo( 'version' ), '7.2', '>' ) ? get_bloginfo( 'version' ) : '7.2';
+
         return (object) array(
             'name'          => $local_data['Name'] ?: 'W2M Exporter',
             'slug'          => $this->plugin_slug,
@@ -154,10 +165,15 @@ class Mukhlesur_GitHub_Updater {
             'author'        => $local_data['Author'] ?: 'eTech Builder',
             'homepage'      => $release->homepage,
             'requires'      => '5.6',
-            'tested'        => get_bloginfo( 'version' ),
+            'tested'        => $tested_up_to,
             'requires_php'  => '7.4',
             'last_updated'  => $release->published_at,
             'download_link' => $release->download_url,
+            'icons'         => array(
+                '1x'      => $icon_url,
+                '2x'      => $icon_url,
+                'default' => $icon_url,
+            ),
             'sections'      => array(
                 'description' => $local_data['Description'] ?: '',
                 'changelog'   => nl2br( esc_html( $release->changelog ) ),
