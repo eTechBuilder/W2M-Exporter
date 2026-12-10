@@ -5,7 +5,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class Mukhlesur_Zip_Maker {
     private $base_export_dir;
-    private $batch_dir;
     private $batch_id;
     private $max_size_bytes;
     private $target_folder;
@@ -63,9 +62,6 @@ class Mukhlesur_Zip_Maker {
         $part_num = $this->part_num;
         $current_raw_size = $this->current_raw_size;
         $offset = $this->offset;
-        
-        $upload_dir = wp_upload_dir();
-        $base_url = $upload_dir['baseurl'] . '/mukhlesur_export';
         
         // Sanitize target folder for filename
         $safe_name = empty($this->target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($this->target_folder, '/'));
@@ -136,7 +132,7 @@ class Mukhlesur_Zip_Maker {
             if ($real_target === false) {
                 continue; // Skip if realpath fails to prevent crash
             }
-            $relative_path = str_replace('\\', '/', $this->target_folder . '/' . substr( $file_path, strlen( $real_target ) + 1 ));
+            $relative_path = ltrim( str_replace('\\', '/', $this->target_folder . '/' . substr( $file_path, strlen( $real_target ) + 1 )), '/' );
             
             $zip->addFile( $file_path, $relative_path );
             // Skip wasteful DEFLATE re-compression on already-compressed media files
