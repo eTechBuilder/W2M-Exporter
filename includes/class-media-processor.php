@@ -1,0 +1,261 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class Mukhlesur_Media_Processor {
+    private $offset;
+    private $compression;
+    private $maxSize;
+    private $extensions;
+    private $filterType;
+    private $filterVal;
+    private $export_dir;
+    
+    public function __construct( $offset, $compression, $maxSize, $extensions, $filterType, $filterVal, $batch_id = 'default' ) {
+        $this->offset = $offset;
+        $this->compression = $compression;
+        $this->maxSize = $maxSize;
+        $this->extensions = $extensions;
+        $this->filterType = $filterType;
+        $this->filterVal = $filterVal;
+        
+        $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+        $this->export_dir = $private_export_dir . '/' . $batch_id;
+        
+        if ( ! file_exists( $this->export_dir ) ) {
+            wp_mkdir_p( $this->export_dir );
+        }
+        
+        if ( !mukhlesur_validate_path_containment($this->export_dir, $private_export_dir) ) {
+            $this->export_dir = ''; // Prevent writing if invalid
+        }
+    }
+    
+    public function process() {
+        global $wpdb;
+        
+        $mime_clause = "post_mime_type LIKE 'image/%'";
+        if (!empty($this->extensions)) {
+            $exts = array_map('trim', explode(',', strtolower($this->extensions)));
+            $mime_additions = array();
+            foreach ($exts as $ext) {
+                $ext = ltrim($ext, '.'); // handle if user typed ".zip"
+                $check = wp_check_filetype('dummy.' . $ext);
+                if (!empty($check['type'])) {
+                    $mime_additions[] = $wpdb->prepare("post_mime_type = %s", $check['type']);
+                }
+            }
+            if (!empty($mime_additions)) {
+                $mime_clause = "(" . $mime_clause . " OR " . implode(' OR ', $mime_additions) . ")";
+            }
+        }
+        
+        $filter_clause = "";
+        if ($this->filterType === 'year') {
+            $filter_clause = $wpdb->prepare(" AND YEAR(post_date) = %d", intval($this->filterVal));
+        } elseif ($this->filterType === 'month') {
+            $parts = explode('-', $this->filterVal);
+            if (count($parts) === 2) {
+                $filter_clause = $wpdb->prepare(" AND YEAR(post_date) = %d AND MONTH(post_date) = %d", intval($parts[0]), intval($parts[1]));
+            }
+        }
+        
+        // Count total attachments for progress bar
+        $total = $wpdb->get_var( "SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_type = 'attachment' AND {$mime_clause} {$filter_clause}" );
+        
+        // Use a safe batch limit based on maxSize approximation (10 items per batch to be safe on shared hosting)
+        $limit = 10;
+        
+        // Get chunk
+        $attachments = $wpdb->get_results( $wpdb->prepare(
+            "SELECT ID, post_date FROM {$wpdb->posts} WHERE post_type = 'attachment' AND {$mime_clause} {$filter_clause} ORDER BY ID ASC LIMIT %d OFFSET %d",
+            $limit, $this->offset
+        ) );
+        
+        // Load existing translation map (not used during processing, handled at the end)
+        $map_file = $this->export_dir . '/media_map.json';
+        $new_media_map_entries = array();
+        
+        foreach ( $attachments as $attachment ) {
+            $file_path = get_attached_file( $attachment->ID ); // Gets the original size only, skips thumbnails
+            
+            if ( $file_path && file_exists( $file_path ) ) {
+                $file_info = pathinfo( $file_path );
+                $ext = strtolower( $file_info['extension'] );
+                $base_name = $file_info['filename'];
+                
+                // Mukhlesur Requirement: Append ID to prevent duplicates (Duplicate Image Prevention)
+                $new_name = $base_name . '-' . $attachment->ID;
+                
+                // Compression logic (Filename adjustment)
+                if ( $this->compression === 'webp' ) {
+                    $new_name .= '.webp';
+                } elseif ( $this->compression === 'avif' ) {
+                    $new_name .= '.avif';
+                } else {
+                    $new_name .= '.' . $ext;
+                }
+                
+                // Mukhlesur Requirement: YYYY/MM/DD structure
+                $post_date = ($attachment->post_date === '0000-00-00 00:00:00' || empty($attachment->post_date)) ? '1970-01-01 00:00:00' : $attachment->post_date;
+                $date_time = new DateTime( $post_date );
+                $folder_path = 'media/' . $date_time->format('Y/m/d');
+                $full_dest_dir = $this->export_dir . '/' . $folder_path;
+                
+                if ( ! file_exists( $full_dest_dir ) ) {
+                    wp_mkdir_p( $full_dest_dir );
+                }
+                
+                // Copy/Compress file to export directory
+                if ( $this->compression === 'webp' || $this->compression === 'avif' ) {
+                    $editor = wp_get_image_editor( $file_path );
+                    if ( ! is_wp_error( $editor ) ) {
+                        $saved = $editor->save( $full_dest_dir . '/' . $new_name, 'image/' . $this->compression );
+                        if ( is_wp_error( $saved ) ) {
+                            // Fallback to original if editor save fails
+                            $new_name = $base_name . '-' . $attachment->ID . '.' . $ext;
+                            copy( $file_path, $full_dest_dir . '/' . $new_name );
+                        }
+                    } else {
+                        // Fallback to original if editor initialization fails
+                        $new_name = $base_name . '-' . $attachment->ID . '.' . $ext;
+                        copy( $file_path, $full_dest_dir . '/' . $new_name );
+                    }
+                } else {
+                    copy( $file_path, $full_dest_dir . '/' . $new_name );
+                }
+                
+                // Save translation map for JSON Converter, securely ignoring http/https mismatches
+                $upload_dir = wp_upload_dir();
+                $upload_url_no_proto = preg_replace('/^https?:\/\//i', '', $upload_dir['baseurl']);
+                
+                $attached_url = wp_get_attachment_url( $attachment->ID );
+                if ( $attached_url ) {
+                    $attached_url_no_proto = preg_replace('/^https?:\/\//i', '', $attached_url);
+                    $relative_wp_url = ltrim(str_replace( $upload_url_no_proto, '', $attached_url_no_proto ), '/');
+                    
+                    // Map: 2023/10/hero.jpg => media/2023/10/15/hero-1045.webp
+                    $new_media_map_entries[$relative_wp_url] = $folder_path . '/' . $new_name;
+                    
+                    // WordPress 5.3+ auto-scaling support (if filename ends with -scaled.ext)
+                    $unscaled_url = preg_replace('/-scaled(?=\.[a-zA-Z0-9]+$)/i', '', $relative_wp_url);
+                    if ($unscaled_url !== $relative_wp_url) {
+                        $new_media_map_entries[$unscaled_url] = $folder_path . '/' . $new_name;
+                    }
+                }
+            }
+        }
+        
+        // Save Map securely with file lock to prevent race conditions
+        // Process any existing pending files FIRST if we can get a lock
+        $pending_files = glob($this->export_dir . '/media_map.pending.*.json');
+        
+        if (!empty($new_media_map_entries) || !empty($pending_files)) {
+            $fp = fopen($map_file, file_exists($map_file) ? 'r+' : 'c+');
+            if ($fp) {
+                $locked = false;
+                for ($i = 0; $i < 5; $i++) {
+                    if (flock($fp, LOCK_EX)) {
+                        $locked = true;
+                        break;
+                    }
+                    usleep(100000); // 100ms retry delay
+                }
+                
+                if ($locked) {
+                    fseek($fp, 0);
+                    $content = stream_get_contents($fp);
+                    $latest_map = $content ? json_decode($content, true) : array();
+                    if (!is_array($latest_map)) $latest_map = array();
+                    
+                    // Merge new entries
+                    if (!empty($new_media_map_entries)) {
+                        $latest_map = array_merge($latest_map, $new_media_map_entries);
+                    }
+                    
+                    // Merge pending files
+                    if (!empty($pending_files)) {
+                        foreach ($pending_files as $p_file) {
+                            $p_content = @file_get_contents($p_file);
+                            if ($p_content) {
+                                $p_map = json_decode($p_content, true);
+                                if (is_array($p_map)) {
+                                    $latest_map = array_merge($latest_map, $p_map);
+                                }
+                            }
+                            @unlink($p_file); // Remove pending file after merging
+                        }
+                    }
+                    
+                    ftruncate($fp, 0);
+                    fseek($fp, 0);
+                    fwrite($fp, json_encode($latest_map));
+                    
+                    flock($fp, LOCK_UN);
+                } else {
+                    // Lock failed (NFS/Shared hosting)! Save to a pending file instead of forcing overwrite.
+                    if (!empty($new_media_map_entries)) {
+                        $unique_id = uniqid();
+                        $pending_file = $this->export_dir . '/media_map.pending.' . time() . '_' . $unique_id . '.json';
+                        file_put_contents($pending_file, json_encode($new_media_map_entries));
+                    }
+                }
+                fclose($fp);
+            }
+        }
+        
+        $processed = $this->offset + count( $attachments );
+        $is_done = $processed >= $total;
+        
+        // Finalizer: If this is the absolute last chunk, do one aggressive sweep to merge any remaining pending files
+        if ($is_done) {
+            $final_pending_files = glob($this->export_dir . '/media_map.pending.*.json');
+            if (!empty($final_pending_files)) {
+                $fp = fopen($map_file, file_exists($map_file) ? 'r+' : 'c+');
+                if ($fp) {
+                    $locked = false;
+                    for ($i = 0; $i < 20; $i++) { // Try for up to 2 seconds
+                        if (flock($fp, LOCK_EX)) {
+                            $locked = true;
+                            break;
+                        }
+                        usleep(100000);
+                    }
+                    if ($locked) {
+                        fseek($fp, 0);
+                        $content = stream_get_contents($fp);
+                        $latest_map = $content ? json_decode($content, true) : array();
+                        if (!is_array($latest_map)) $latest_map = array();
+                        
+                        // Re-fetch pending files just in case another process deleted them while we waited for lock
+                        $final_pending_files = glob($this->export_dir . '/media_map.pending.*.json');
+                        if (!empty($final_pending_files)) {
+                            foreach ($final_pending_files as $p_file) {
+                                $p_content = @file_get_contents($p_file);
+                                if ($p_content) {
+                                    $p_map = json_decode($p_content, true);
+                                    if (is_array($p_map)) {
+                                        $latest_map = array_merge($latest_map, $p_map);
+                                    }
+                                }
+                                @unlink($p_file);
+                            }
+                            ftruncate($fp, 0);
+                            fseek($fp, 0);
+                            fwrite($fp, json_encode($latest_map));
+                        }
+                        flock($fp, LOCK_UN);
+                    }
+                    fclose($fp);
+                }
+            }
+        }
+        
+        return array(
+            'processed' => $processed,
+            'total'     => intval( $total ),
+            'is_done'   => $is_done
+        );
+    }
+}

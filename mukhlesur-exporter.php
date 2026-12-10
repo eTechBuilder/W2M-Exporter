@@ -1,0 +1,187 @@
+<?php
+/**
+ * Plugin Name: W2M Exporter
+ * Plugin URI: https://etechbuilder.com/
+ * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
+ * Version: 2.0.1
+ * Author: eTech Builder
+ * Author URI: https://etechbuilder.com/
+ * Text Domain: mukhlesur-exporter
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit; // Exit if accessed directly.
+}
+
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.0.1' );
+define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
+define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
+define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
+// Set your Public GitHub repository (owner/repo) for automatic WordPress updates
+if ( ! defined( 'MUKHLESUR_GITHUB_REPO' ) ) {
+    define( 'MUKHLESUR_GITHUB_REPO', 'eTechBuilder/W2M-Exporter' );
+}
+
+// Enqueue scripts and styles for admin UI
+add_action( 'admin_enqueue_scripts', 'mukhlesur_exporter_enqueue_scripts' );
+function mukhlesur_exporter_enqueue_scripts( $hook ) {
+    if ( $hook !== 'toplevel_page_mukhlesur-exporter' ) {
+        return;
+    }
+    
+    // Enqueue CSS for modern styling
+    wp_enqueue_style( 'mukhlesur-exporter-css', MUKHLESUR_EXPORTER_PLUGIN_URL . 'assets/admin.css', array(), MUKHLESUR_EXPORTER_VERSION );
+    
+    // Enqueue JS
+    wp_enqueue_script( 'mukhlesur-exporter-js', MUKHLESUR_EXPORTER_PLUGIN_URL . 'assets/admin.js', array( 'jquery' ), MUKHLESUR_EXPORTER_VERSION, true );
+    
+    // Pass AJAX URL and Nonce to JS
+    wp_localize_script( 'mukhlesur-exporter-js', 'mukhlesur_ajax', array(
+        'ajax_url' => admin_url( 'admin-ajax.php' ),
+        'nonce'    => wp_create_nonce( 'mukhlesur_exporter_nonce' )
+    ) );
+}
+
+// Register Admin Menu
+add_action( 'admin_menu', 'mukhlesur_exporter_register_menu' );
+function mukhlesur_exporter_register_menu() {
+    add_menu_page(
+        'W2M Exporter',
+        'W2M Exporter',
+        'manage_options',
+        'mukhlesur-exporter',
+        'mukhlesur_exporter_admin_page',
+        'dashicons-cloud-upload',
+        100
+    );
+}
+
+// Load Admin UI
+function mukhlesur_exporter_admin_page() {
+    require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/admin-ui.php';
+}
+
+// Load AJAX Handlers
+require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/ajax-handler.php';
+
+// Load GitHub Auto-Updater in WP Admin
+if ( is_admin() ) {
+    require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/class-github-updater.php';
+    new Mukhlesur_GitHub_Updater( __FILE__, MUKHLESUR_EXPORTER_VERSION, MUKHLESUR_GITHUB_REPO );
+}
+
+// --- Abandoned Folder Cleanup (WP-Cron) ---
+register_activation_hook( __FILE__, 'mukhlesur_exporter_activate' );
+function mukhlesur_exporter_activate() {
+    if ( ! wp_next_scheduled( 'mukhlesur_cleanup_cron' ) ) {
+        wp_schedule_event( time(), 'daily', 'mukhlesur_cleanup_cron' );
+    }
+}
+
+register_deactivation_hook( __FILE__, 'mukhlesur_exporter_deactivate' );
+function mukhlesur_exporter_deactivate() {
+    wp_clear_scheduled_hook( 'mukhlesur_cleanup_cron' );
+}
+
+add_action( 'mukhlesur_cleanup_cron', 'mukhlesur_do_cleanup' );
+function mukhlesur_do_cleanup() {
+    $upload_dir = wp_upload_dir();
+    $export_dir = $upload_dir['basedir'] . '/mukhlesur_export';
+    $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+    
+    $now = time();
+    $seventy_two_hours = 72 * 3600;
+    
+    // Helper to recursively delete directory
+    $delete_dir = function($dir) {
+        if (!file_exists($dir)) return;
+        $cleanup_files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator( $dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ( $cleanup_files as $file ) {
+            $path = $file->getRealPath();
+            if ( $file->isDir() ) {
+                @rmdir($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($dir);
+    };
+
+    if ( file_exists( $export_dir ) ) {
+        $directories = glob( $export_dir . '/*', GLOB_ONLYDIR );
+        if ( $directories ) {
+            foreach ( $directories as $dir ) {
+                if ( $now - filemtime( $dir ) >= $seventy_two_hours ) {
+                    $batch_id = basename($dir);
+                    
+                    // 1. Delete manifest folder
+                    $delete_dir($dir);
+                    
+                    // 2. Delete massive private export data
+                    $private_batch_dir = $private_export_dir . '/' . $batch_id;
+                    $delete_dir($private_batch_dir);
+                    
+                    // 3. Delete ZIPS
+                    $zips_dir = $private_export_dir . '/zips';
+                    $glob_dir = str_replace('\\', '/', $zips_dir);
+                    $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');
+                    if ( !empty($zip_files) ) {
+                        foreach ( $zip_files as $file ) {
+                            @unlink($file);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Security Helpers ---
+function mukhlesur_sanitize_batch_id( $id ) {
+    return preg_replace( '/[^a-zA-Z0-9_\-]/', '', $id );
+}
+
+function mukhlesur_sanitize_target_folder( $folder ) {
+    return preg_replace( '/[^a-zA-Z0-9_\-\/]/', '', $folder );
+}
+
+function mukhlesur_validate_path_containment( $target_path, $base_path ) {
+    $real_target = realpath( $target_path );
+    $real_base   = realpath( $base_path );
+    if ( $real_target === false || $real_base === false || strpos( $real_target, $real_base ) !== 0 ) {
+        return false;
+    }
+    return true;
+}
+
+function mukhlesur_get_merged_media_map( $export_dir ) {
+    $merged_map = array();
+    
+    // 1. Read the main media_map.json
+    $main_map_file = $export_dir . '/media_map.json';
+    if ( file_exists( $main_map_file ) ) {
+        $main_map = json_decode( file_get_contents( $main_map_file ), true );
+        if ( is_array( $main_map ) ) {
+            $merged_map = $main_map;
+        }
+    }
+    
+    // 2. Read all pending files and merge them in memory (Read-Only)
+    $pending_files = glob( $export_dir . '/media_map.pending.*.json' );
+    if ( !empty( $pending_files ) ) {
+        foreach ( $pending_files as $p_file ) {
+            $p_content = @file_get_contents( $p_file );
+            if ( $p_content ) {
+                $p_map = json_decode( $p_content, true );
+                if ( is_array( $p_map ) ) {
+                    $merged_map = array_merge( $merged_map, $p_map );
+                }
+            }
+        }
+    }
+    
+    return $merged_map;
+}

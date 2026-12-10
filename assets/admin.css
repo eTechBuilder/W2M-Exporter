@@ -1,0 +1,200 @@
+/* W2M Exporter - Global UI Styles */
+#mukhlesur-exporter-wrap {
+    margin: 20px 20px 20px 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+}
+
+/* Modal Overlay */
+#mukhlesur-global-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0,0,0,0.7);
+    z-index: 999999;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    backdrop-filter: blur(4px);
+}
+
+.mukhlesur-modal-content {
+    background: #fff;
+    padding: 30px;
+    border-radius: 8px;
+    width: 100%;
+    max-width: 500px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+}
+
+.mukhlesur-modal-content h2 {
+    margin-top: 0;
+    color: #1d2327;
+    border-bottom: 1px solid #ccd0d4;
+    padding-bottom: 10px;
+}
+
+.mukhlesur-form-group {
+    margin-bottom: 20px;
+}
+
+.mukhlesur-form-group label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: #2c3338;
+}
+
+.mukhlesur-form-group select,
+.mukhlesur-form-group input[type="text"] {
+    width: 100%;
+    padding: 8px;
+    border-radius: 4px;
+    border: 1px solid #8c8f94;
+}
+
+/* Tab Navigation */
+.nav-tab-wrapper {
+    margin-bottom: 20px;
+    border-bottom: 1px solid #c3c4c7;
+}
+
+.nav-tab {
+    cursor: pointer;
+}
+
+/* Cards & Layout */
+.mukhlesur-card {
+    background: #fff;
+    border: 1px solid #ccd0d4;
+    box-shadow: 0 1px 1px rgba(0,0,0,.04);
+    padding: 20px;
+    border-radius: 4px;
+    margin-bottom: 20px;
+}
+
+.mukhlesur-card h3 {
+    margin-top: 0;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #f0f0f1;
+}
+
+.mukhlesur-tab-content {
+    display: none;
+}
+.mukhlesur-tab-content.active {
+    display: block;
+}
+
+/* Media List */
+#media-list-container {
+    margin-top: 15px;
+    max-height: 400px;
+    overflow-y: auto;
+    border: 1px solid #ccd0d4;
+    background: #f6f7f7;
+    border-radius: 4px;
+    padding: 10px;
+}
+
+.media-list-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 15px;
+    background: #fff;
+    border: 1px solid #e2e4e7;
+    margin-bottom: 8px;
+    border-radius: 6px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+}
+
+.media-list-item-left {
+    display: flex;
+    flex-direction: column;
+}
+
+.media-list-item-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+}
+
+.media-status-text {
+    font-size: 12px;
+    color: #646970;
+    margin-top: 4px;
+    display: none; /* Shown via JS when processing */
+}
+
+/* Modern Bottom Progress Bar */
+.media-bottom-progress {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background: #00a32a;
+    width: 0%;
+    transition: width 0.3s ease-out;
+}
+
+.media-list-item .title {
+    font-weight: 600;
+}
+
+.media-list-item .year-tag {
+    background: #f0f6fc;
+    color: #2271b1;
+    padding: 3px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 600;
+    margin-left: 8px;
+}
+
+.media-list-item .count {
+    color: #8c8f94;
+    font-size: 13px;
+    margin-left: 8px;
+}
+
+/* Notice & Warnings */
+.mukhlesur-notice {
+    padding: 15px;
+    background: #fff8e5;
+    border-left: 4px solid #f0b849;
+    margin-bottom: 20px;
+}
+
+.mukhlesur-notice p {
+    margin: 0 0 10px 0;
+}
+
+/* Export Status Area */
+.mukhlesur-export-status {
+    margin-top: 15px;
+    padding: 15px;
+    background: #f0f6fc;
+    border-left: 4px solid #72aee6;
+    border-radius: 4px;
+}
+
+/* Progress Bar */
+.mukhlesur-progress-bar-wrap {
+    width: 100%;
+    background-color: #f0f0f1;
+    border-radius: 4px;
+    height: 20px;
+    margin-top: 10px;
+    overflow: hidden;
+}
+
+.mukhlesur-progress-bar {
+    height: 100%;
+    background-color: #2271b1;
+    width: 0%;
+    transition: width 0.3s;
+}

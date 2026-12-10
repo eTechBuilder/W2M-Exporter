@@ -1,0 +1,331 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class Mukhlesur_TipTap_Converter {
+    
+    public static function html_to_tiptap( $html ) {
+        if ( empty( trim( $html ) ) ) {
+            return array( 'type' => 'doc', 'content' => array() );
+        }
+        
+        // Wrap in a div and add UTF-8 declaration to ensure correct parsing
+        $wrapped_html = '<?xml encoding="utf-8" ?><div>' . $html . '</div>';
+        
+        $dom = new DOMDocument();
+        libxml_use_internal_errors( true );
+        // Parse as HTML5-ish
+        $dom->loadHTML( $wrapped_html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD );
+        libxml_clear_errors();
+        
+        $divs = $dom->getElementsByTagName('div');
+        if ( $divs->length === 0 ) {
+            return array( 'type' => 'doc', 'content' => array() );
+        }
+        
+        $wrapper = $divs->item(0);
+        $content = self::parse_node( $wrapper );
+        
+        $clean_content = self::normalize_blocks( $content );
+        
+        return array(
+            'type' => 'doc',
+            'content' => $clean_content
+        );
+    }
+    
+    private static function normalize_blocks( $children ) {
+        $clean_content = array();
+        $current_paragraph = null;
+        
+        foreach ( $children as $node ) {
+            // Text nodes, marks (inline), or hardBreaks MUST be inside a paragraph
+            if ( in_array($node['type'], array('text', 'hardBreak', 'link', 'bold', 'italic', 'underline', 'strike')) ) {
+                if ( $current_paragraph === null ) {
+                    $current_paragraph = array( 'type' => 'paragraph', 'content' => array() );
+                }
+                $current_paragraph['content'][] = $node;
+            } else {
+                // If it's already a block node (heading, paragraph, bulletList, etc)
+                if ( $current_paragraph !== null ) {
+                    $clean_content[] = $current_paragraph;
+                    $current_paragraph = null;
+                }
+                $clean_content[] = $node;
+            }
+        }
+        if ( $current_paragraph !== null ) {
+            $clean_content[] = $current_paragraph;
+        }
+        
+        // If completely empty but block is required, enforce empty paragraph
+        if ( empty($clean_content) ) {
+            $clean_content[] = array('type' => 'paragraph');
+        }
+        
+        return $clean_content;
+    }
+    
+    private static function parse_node( $node, $active_marks = array() ) {
+        $content = array();
+        
+        foreach ( $node->childNodes as $child ) {
+            if ( $child->nodeType === XML_TEXT_NODE ) {
+                $text = $child->textContent;
+                
+                // Skip empty text nodes between block elements, but preserve space within inline elements
+                if ( trim($text) === '' ) {
+                    if ( strpos($text, "\n") !== false && strlen(trim($text)) === 0 ) {
+                        continue;
+                    }
+                }
+                
+                if ( $text !== '' ) {
+                    $text_node = array(
+                        'type' => 'text',
+                        'text' => $text
+                    );
+                    if ( ! empty( $active_marks ) ) {
+                        $text_node['marks'] = $active_marks;
+                    }
+                    $content[] = $text_node;
+                }
+            } elseif ( $child->nodeType === XML_ELEMENT_NODE ) {
+                $tag = strtolower( $child->nodeName );
+                $node_data = null;
+                $new_marks = $active_marks;
+                
+                switch ( $tag ) {
+                    // Block nodes
+                    case 'p':
+                        $node_data = array( 'type' => 'paragraph' );
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $node_data['content'] = $children;
+                        }
+                        break;
+                    case 'h1':
+                    case 'h2':
+                    case 'h3':
+                    case 'h4':
+                    case 'h5':
+                    case 'h6':
+                        $level = (int) substr( $tag, 1 );
+                        $node_data = array( 'type' => 'heading', 'attrs' => array( 'level' => $level ) );
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $node_data['content'] = $children;
+                        }
+                        break;
+                    case 'blockquote':
+                        $node_data = array( 'type' => 'blockquote' );
+                        $children = self::parse_node( $child, $active_marks );
+                        $node_data['content'] = self::normalize_blocks( $children );
+                        break;
+                    case 'ul':
+                        $node_data = array( 'type' => 'bulletList' );
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $node_data['content'] = $children;
+                        }
+                        break;
+                    case 'ol':
+                        $node_data = array( 'type' => 'orderedList' );
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $node_data['content'] = $children;
+                        }
+                        break;
+                    case 'li':
+                        $node_data = array( 'type' => 'listItem' );
+                        $children = self::parse_node( $child, $active_marks );
+                        $node_data['content'] = self::normalize_blocks( $children );
+                        break;
+                    case 'hr':
+                        $node_data = array( 'type' => 'horizontalRule' );
+                        break;
+                    case 'img':
+                        $node_data = array(
+                            'type' => 'image',
+                            'attrs' => array(
+                                'src' => wp_kses_bad_protocol($child->getAttribute('src'), array('http', 'https')),
+                                'alt' => $child->getAttribute('alt') ?: null,
+                                'title' => $child->getAttribute('title') ?: null
+                            )
+                        );
+                        break;
+                    case 'figure':
+                    case 'div':
+                    case 'tbody':
+                    case 'thead':
+                    case 'tfoot':
+                        // Transparent wrappers
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                    case 'table':
+                        $node_data = array( 'type' => 'table' );
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $node_data['content'] = $children;
+                        }
+                        break;
+                    case 'tr':
+                        $node_data = array( 'type' => 'tableRow' );
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $node_data['content'] = $children;
+                        }
+                        break;
+                    case 'td':
+                    case 'th':
+                        $node_data = array( 'type' => ($tag === 'th') ? 'tableHeader' : 'tableCell' );
+                        $colspan = $child->getAttribute('colspan');
+                        $rowspan = $child->getAttribute('rowspan');
+                        if ($colspan || $rowspan) {
+                            $node_data['attrs'] = array();
+                            if ($colspan) $node_data['attrs']['colspan'] = (int) $colspan;
+                            if ($rowspan) $node_data['attrs']['rowspan'] = (int) $rowspan;
+                        }
+                        $children = self::parse_node( $child, $active_marks );
+                        $node_data['content'] = self::normalize_blocks( $children );
+                        break;
+                    case 'iframe':
+                        $src = wp_kses_bad_protocol($child->getAttribute('src'), array('http', 'https'));
+                        
+                        $is_allowed = false;
+                        $allowed_domains = array('youtube.com', 'youtu.be', 'vimeo.com', 'twitter.com', 'x.com', 'facebook.com', 'spotify.com', 'threads.net', 'linkedin.com', 'instagram.com', 'mahfil.net', 'dailymotion.com', 'pinterest.com');
+                        foreach ($allowed_domains as $domain) {
+                            if (strpos($src, $domain) !== false) {
+                                $is_allowed = true;
+                                break;
+                            }
+                        }
+
+                        if (strpos($src, 'youtube.com') !== false || strpos($src, 'youtu.be') !== false) {
+                            $node_data = array(
+                                'type' => 'youtube',
+                                'attrs' => array( 'src' => $src )
+                            );
+                        } elseif ($is_allowed) {
+                            $node_data = array(
+                                'type' => 'socialEmbed',
+                                'attrs' => array( 'url' => $src, 'provider' => 'iframe' )
+                            );
+                        } else {
+                            // Fallback to text link for non-allowed iframes
+                            $node_data = array(
+                                'type' => 'paragraph',
+                                'content' => array(
+                                    array(
+                                        'type' => 'text',
+                                        'text' => $src,
+                                        'marks' => array(
+                                            array(
+                                                'type' => 'link',
+                                                'attrs' => array( 'href' => $src, 'target' => '_blank' )
+                                            )
+                                        )
+                                    )
+                                )
+                            );
+                        }
+                        break;
+                    case 'figcaption':
+                        $node_data = array( 'type' => 'paragraph' );
+                        $caption_marks = $active_marks;
+                        $caption_marks[] = array( 'type' => 'italic' );
+                        $children = self::parse_node( $child, $caption_marks );
+                        if ( ! empty( $children ) ) {
+                            $node_data['content'] = $children;
+                        }
+                        break;
+                        
+                    case 'pre':
+                        $node_data = array( 'type' => 'codeBlock' );
+                        $text = $child->textContent;
+                        if ( $text !== '' ) {
+                            $node_data['content'] = array(
+                                array( 'type' => 'text', 'text' => $text )
+                            );
+                        }
+                        break;
+                        
+                    // Inline nodes (Marks)
+                    case 'code':
+                        $new_marks[] = array( 'type' => 'code' );
+                        $children = self::parse_node( $child, $new_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                    case 'strong':
+                    case 'b':
+                        $new_marks[] = array( 'type' => 'bold' );
+                        $children = self::parse_node( $child, $new_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                    case 'em':
+                    case 'i':
+                        $new_marks[] = array( 'type' => 'italic' );
+                        $children = self::parse_node( $child, $new_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                    case 'u':
+                        $new_marks[] = array( 'type' => 'underline' );
+                        $children = self::parse_node( $child, $new_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                    case 'strike':
+                    case 's':
+                    case 'del':
+                        $new_marks[] = array( 'type' => 'strike' );
+                        $children = self::parse_node( $child, $new_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                    case 'a':
+                        $href = wp_kses_bad_protocol($child->getAttribute('href'), array('http', 'https', 'mailto', 'tel'));
+                        $target = $child->getAttribute('target') ?: '_blank';
+                        $new_marks[] = array(
+                            'type' => 'link',
+                            'attrs' => array(
+                                'href' => $href,
+                                'target' => $target
+                            )
+                        );
+                        $children = self::parse_node( $child, $new_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                    case 'br':
+                        $node_data = array( 'type' => 'hardBreak' );
+                        break;
+                    default:
+                        $children = self::parse_node( $child, $active_marks );
+                        if ( ! empty( $children ) ) {
+                            $content = array_merge( $content, $children );
+                        }
+                        break;
+                }
+                
+                if ( $node_data !== null ) {
+                    $content[] = $node_data;
+                }
+            }
+        }
+        
+        return $content;
+    }
+}

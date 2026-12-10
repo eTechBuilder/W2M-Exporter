@@ -1,0 +1,214 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class Mukhlesur_Zip_Maker {
+    private $base_export_dir;
+    private $batch_dir;
+    private $batch_id;
+    private $max_size_bytes;
+    private $target_folder;
+    private $target_dir;
+    private $offset;
+    private $part_num;
+    private $current_raw_size;
+    private $private_batch_dir;
+    
+    public function __construct($batch_id = 'default', $maxSize = 200, $target_folder = '', $offset = 0, $part_num = 1, $current_raw_size = 0) {
+        $this->batch_id = $batch_id;
+        $this->max_size_bytes = $maxSize * 1024 * 1024; // MB to Bytes
+        $this->target_folder = $target_folder;
+        $this->offset = $offset;
+        $this->part_num = $part_num;
+        $this->current_raw_size = $current_raw_size;
+        
+        $this->base_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+        
+        if ( !file_exists($this->base_export_dir) ) {
+            wp_mkdir_p($this->base_export_dir);
+            file_put_contents($this->base_export_dir . '/.htaccess', 'deny from all');
+            file_put_contents($this->base_export_dir . '/index.php', '<?php // Silence is golden');
+        }
+        
+        $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+        $this->private_batch_dir = $private_export_dir . '/' . $this->batch_id;
+        
+        if ( !empty($this->target_folder) ) {
+            $this->target_dir = $this->private_batch_dir . '/' . ltrim($this->target_folder, '/');
+        } else {
+            $this->target_dir = $this->private_batch_dir;
+        }
+        
+        if ( !mukhlesur_validate_path_containment($this->target_dir, $private_export_dir) ) {
+            $this->target_dir = ''; // Invalid path, prevent further action
+        }
+    }
+    
+    public function create_zip() {
+        if ( ! class_exists( 'ZipArchive' ) ) {
+            return false;
+        }
+        
+        if ( empty($this->target_dir) || ! file_exists( $this->target_dir ) ) {
+            // Already zipped or doesn't exist
+            return array('is_done' => true, 'zip_urls' => array());
+        }
+        
+        $zip_urls = array();
+        $part_num = $this->part_num;
+        $current_raw_size = $this->current_raw_size;
+        $offset = $this->offset;
+        
+        $upload_dir = wp_upload_dir();
+        $base_url = $upload_dir['baseurl'] . '/mukhlesur_export';
+        
+        // Sanitize target folder for filename
+        $safe_name = empty($this->target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($this->target_folder, '/'));
+        
+        $zip = new ZipArchive();
+        $zip_filename = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '_part' . $part_num . '.zip';
+        
+        // Open zip (overwrite on fresh offset=0 run; append on subsequent chunks)
+        $zip_mode = (file_exists($zip_filename) && $offset > 0) ? 0 : (ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        if ( $zip->open( $zip_filename, $zip_mode ) !== true ) {
+            return false;
+        }
+        
+        $file_list_json = $this->target_dir . '/.mukhlesur_zip_files.json';
+        
+        if ( $offset === 0 ) {
+            $files_array = array();
+            $files = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator( $this->target_dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+                RecursiveIteratorIterator::LEAVES_ONLY
+            );
+            foreach ( $files as $name => $file ) {
+                if ( ! $file->isDir() ) {
+                    if ( $file->getFilename() === '.mukhlesur_zip_files.json' ) continue;
+                    $files_array[] = $file->getRealPath();
+                }
+            }
+            sort($files_array); // Ensure deterministic order across requests
+            file_put_contents($file_list_json, json_encode($files_array));
+        }
+        
+        if (!file_exists($file_list_json)) {
+            return false;
+        }
+        
+        $all_files = json_decode(file_get_contents($file_list_json), true);
+        if (!is_array($all_files)) {
+            return false;
+        }
+        
+        $limit = 1000; // Chunk size
+        $chunk_files = array_slice($all_files, $offset, $limit);
+        
+        $processed = 0;
+        $raw_files = array();
+        
+        foreach ( $chunk_files as $file_path ) {
+            if ( !file_exists($file_path) ) continue;
+            
+            $file_size = filesize($file_path);
+            
+            // If adding this file exceeds the max size (and the zip is not empty)
+            if ( $current_raw_size > 0 && ($current_raw_size + $file_size) > $this->max_size_bytes ) {
+                $zip->close();
+                
+                // Start new zip
+                $part_num++;
+                $zip_filename = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '_part' . $part_num . '.zip';
+                $zip = new ZipArchive();
+                if ( $zip->open( $zip_filename, ZipArchive::CREATE ) !== true ) {
+                    return false;
+                }
+                $current_raw_size = 0;
+            }
+            
+            // Get path relative to the target directory so the zip structure is clean
+            $real_target = realpath($this->target_dir);
+            if ($real_target === false) {
+                continue; // Skip if realpath fails to prevent crash
+            }
+            $relative_path = str_replace('\\', '/', $this->target_folder . '/' . substr( $file_path, strlen( $real_target ) + 1 ));
+            
+            $zip->addFile( $file_path, $relative_path );
+            $current_raw_size += $file_size;
+            
+            // Collect hash incrementally
+            $raw_files[] = array(
+                'file' => str_replace('\\', '/', $relative_path),
+                'hash' => hash_file('sha256', $file_path),
+                'size_bytes' => $file_size
+            );
+            
+            $processed++;
+        }
+        
+        // Save the current state of zip
+        $zip->close();
+        
+        if ($processed < $limit) {
+            // Processing is fully complete
+            // Clear stat cache to ensure we get fresh filesize after ZipArchive close
+            clearstatcache();
+            usleep(200000); // 200ms delay to ensure Windows file lock is completely released
+
+            $zip_urls = array();
+            for ($i = 1; $i <= $part_num; $i++) {
+                $zfile = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '_part' . $i . '.zip';
+                
+                $hash = '';
+                $size = 0;
+                if ( file_exists($zfile) ) {
+                    $hash = hash_file('sha256', $zfile);
+                    $size = filesize($zfile);
+                }
+                
+                $zip_urls[] = array(
+                    'url' => admin_url('admin-ajax.php?action=mukhlesur_download_zip&batch_id=' . $this->batch_id . '&file=' . basename($zfile) . '&_wpnonce=' . wp_create_nonce('mukhlesur_exporter_nonce')),
+                    'hash' => $hash,
+                    'size_bytes' => $size
+                );
+            }
+            
+            // Remove the unbounded hash collection loop from here since it's collected progressively
+            // CRITICAL FIX: Prevent Data Breach!
+            // Delete the target directory now that everything is zipped
+            if ( $this->target_dir !== $this->private_batch_dir ) {
+                @unlink($file_list_json);
+                $cleanup_files = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator( $this->target_dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+                    RecursiveIteratorIterator::CHILD_FIRST
+                );
+                
+                foreach ( $cleanup_files as $file ) {
+                    $path = $file->getRealPath();
+                    if ( $file->isDir() ) {
+                        @rmdir($path);
+                    } else {
+                        @unlink($path);
+                    }
+                }
+                @rmdir($this->target_dir); // Remove the target folder itself
+            }
+            
+            return array(
+                'is_done' => true,
+                'zip_urls' => $zip_urls,
+                'raw_files' => $raw_files
+            );
+        } else {
+            // Not done yet, need another chunk
+            return array(
+                'is_done' => false,
+                'offset' => $this->offset + $limit,
+                'part_num' => $part_num,
+                'current_raw_size' => $current_raw_size,
+                'raw_files' => $raw_files
+            );
+        }
+    }
+}

@@ -1,0 +1,633 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+// Security Check Helper
+function mukhlesur_check_ajax_security() {
+    check_ajax_referer( 'mukhlesur_exporter_nonce', 'nonce' );
+    if ( ! current_user_can( 'manage_options' ) ) {
+        wp_send_json_error( 'Unauthorized' );
+    }
+}
+
+// Centralized Manifest State Updater
+function mukhlesur_update_manifest_state($batch_id, $item_key, $status, $extra_data = array()) {
+    if (empty($batch_id) || empty($item_key)) return;
+    $upload_dir = wp_upload_dir();
+    $manifest_path = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id . '/manifest.json';
+    if (file_exists($manifest_path)) {
+        $manifest_data = json_decode(file_get_contents($manifest_path), true);
+        if (is_array($manifest_data)) {
+            if (!isset($manifest_data['items'])) {
+                $manifest_data['items'] = array();
+            }
+            if (!isset($manifest_data['items'][$item_key])) {
+                $manifest_data['items'][$item_key] = array();
+            }
+            $manifest_data['items'][$item_key]['status'] = $status;
+            $manifest_data['items'][$item_key]['updated_at'] = current_time('mysql');
+            if (!empty($extra_data)) {
+                $manifest_data['items'][$item_key] = array_merge($manifest_data['items'][$item_key], $extra_data);
+            }
+            // Atomic Write
+            $temp_path = $manifest_path . '.tmp';
+            file_put_contents($temp_path, wp_json_encode($manifest_data, JSON_PRETTY_PRINT));
+            rename($temp_path, $manifest_path);
+        }
+    }
+}
+
+// Deprecated: Cache Users logic removed to prevent memory limit crash on Massive Enterprise sites
+
+// 2. Process Media
+add_action( 'wp_ajax_mukhlesur_process_media', 'mukhlesur_ajax_process_media' );
+function mukhlesur_ajax_process_media() {
+    mukhlesur_check_ajax_security();
+    
+    $offset = isset( $_POST['offset'] ) ? intval( $_POST['offset'] ) : 0;
+    $compression = isset( $_POST['compression'] ) ? sanitize_text_field( $_POST['compression'] ) : 'none';
+    $maxSize = isset( $_POST['maxSize'] ) ? intval( $_POST['maxSize'] ) : 200;
+    $extensions = isset( $_POST['extensions'] ) ? sanitize_text_field( $_POST['extensions'] ) : '';
+    $filterType = isset( $_POST['filterType'] ) ? sanitize_text_field( $_POST['filterType'] ) : 'all';
+    $filterVal = isset( $_POST['filterVal'] ) ? sanitize_text_field( $_POST['filterVal'] ) : '';
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
+    if ( empty($batch_id) ) $batch_id = 'default';
+    
+    require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/class-media-processor.php';
+    
+    if ( $offset === 0 ) {
+        $item_key = ($filterType === 'all') ? 'media' : 'media/' . str_replace('-', '/', $filterVal);
+        mukhlesur_update_manifest_state($batch_id, ltrim($item_key, '/'), 'processing');
+    }
+    
+    $processor = new Mukhlesur_Media_Processor( $offset, $compression, $maxSize, $extensions, $filterType, $filterVal, $batch_id );
+    $result = $processor->process();
+    
+    wp_send_json_success( $result );
+}
+
+// 2.5 Get Media Stats
+add_action( 'wp_ajax_mukhlesur_get_media_stats', 'mukhlesur_ajax_get_media_stats' );
+function mukhlesur_ajax_get_media_stats() {
+    mukhlesur_check_ajax_security();
+    
+    global $wpdb;
+    $filter = isset($_POST['filter']) ? sanitize_text_field($_POST['filter']) : 'all';
+    $extensions = isset($_POST['extensions']) ? sanitize_text_field($_POST['extensions']) : '';
+    
+    $mime_clause = "post_mime_type LIKE 'image/%'";
+    if (!empty($extensions)) {
+        $exts = array_map('trim', explode(',', strtolower($extensions)));
+        $mime_additions = array();
+        foreach ($exts as $ext) {
+            $ext = ltrim($ext, '.');
+            $check = wp_check_filetype('dummy.' . $ext);
+            if (!empty($check['type'])) {
+                $mime_additions[] = $wpdb->prepare("post_mime_type = %s", $check['type']);
+            }
+        }
+        if (!empty($mime_additions)) {
+            $mime_clause = "(" . $mime_clause . " OR " . implode(' OR ', $mime_additions) . ")";
+        }
+    }
+    
+    $results = array();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
+    if ( empty($batch_id) ) $batch_id = 'default';
+    
+    $zips_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    
+    // Helper to check for zips
+    $check_zips = function($target_folder) use ($zips_dir, $batch_id) {
+        $safe_name = empty($target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
+        $glob_dir = str_replace('\\', '/', $zips_dir);
+        $zip_files = glob($glob_dir . '/' . $batch_id . '_' . $safe_name . '_part*.zip');
+        
+        if (!empty($zip_files)) {
+            $urls = array();
+            foreach ($zip_files as $file) {
+                $urls[] = array(
+                    'url' => admin_url('admin-ajax.php?action=mukhlesur_download_zip&batch_id=' . $batch_id . '&file=' . basename($file) . '&_wpnonce=' . wp_create_nonce('mukhlesur_exporter_nonce'))
+                );
+            }
+            return array('is_zipped' => true, 'zip_urls' => $urls);
+        }
+        return array('is_zipped' => false, 'zip_urls' => array());
+    };
+    
+    if ($filter === 'all') {
+        $count = $wpdb->get_var("SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_type = 'attachment' AND $mime_clause");
+        $zip_info = $check_zips('media');
+        $results[] = array_merge(array('label' => 'Total', 'year' => '', 'count' => $count, 'value' => 'all'), $zip_info);
+    } elseif ($filter === 'year') {
+        $years = $wpdb->get_results("
+            SELECT YEAR(post_date) as year, COUNT(ID) as count 
+            FROM {$wpdb->posts} 
+            WHERE post_type = 'attachment' AND $mime_clause 
+            GROUP BY YEAR(post_date) 
+            ORDER BY year DESC
+        ");
+        foreach ($years as $y) {
+            $zip_info = $check_zips('media/' . $y->year);
+            $results[] = array_merge(array('label' => $y->year, 'year' => $y->year, 'count' => $y->count, 'value' => $y->year), $zip_info);
+        }
+    } elseif ($filter === 'month') {
+        $months = $wpdb->get_results("
+            SELECT YEAR(post_date) as year, MONTH(post_date) as month, COUNT(ID) as count 
+            FROM {$wpdb->posts} 
+            WHERE post_type = 'attachment' AND $mime_clause 
+            GROUP BY YEAR(post_date), MONTH(post_date) 
+            ORDER BY year DESC, month DESC
+        ");
+        foreach ($months as $m) {
+            $dateObj = DateTime::createFromFormat('!m', $m->month);
+            $monthName = $dateObj->format('F');
+            $val = $m->year . '-' . sprintf('%02d', $m->month);
+            $zip_info = $check_zips('media/' . str_replace('-', '/', $val));
+            $results[] = array_merge(array('label' => $monthName, 'year' => $m->year, 'count' => $m->count, 'value' => $val), $zip_info);
+        }
+    }
+    
+    wp_send_json_success( $results );
+}
+
+// 3. Process Posts
+add_action( 'wp_ajax_mukhlesur_process_posts', 'mukhlesur_ajax_process_posts' );
+function mukhlesur_ajax_process_posts() {
+    mukhlesur_check_ajax_security();
+    
+    $offset = isset( $_POST['offset'] ) ? intval( $_POST['offset'] ) : 0;
+    $limit  = isset( $_POST['limit'] ) ? intval( $_POST['limit'] ) : 50;
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
+    $mode = isset( $_POST['mode'] ) ? sanitize_text_field( $_POST['mode'] ) : 'all';
+    $is_custom_range = ($mode === 'custom' || $mode === 'date_range');
+    $start_date = ($is_custom_range && !empty($_POST['startDate'])) ? sanitize_text_field( $_POST['startDate'] ) : '';
+    $end_date = ($is_custom_range && !empty($_POST['endDate'])) ? sanitize_text_field( $_POST['endDate'] ) : '';
+    if ( empty($batch_id) ) $batch_id = 'default';
+    
+    require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/class-tiptap-converter.php';
+    require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/class-json-converter.php';
+    
+    if ( $offset === 0 ) {
+        mukhlesur_update_manifest_state($batch_id, 'posts', 'processing');
+    }
+    
+    $converter = new Mukhlesur_JSON_Converter( $offset, $limit, $start_date, $end_date, $batch_id );
+    $result = $converter->process();
+    
+    wp_send_json_success( $result );
+}
+
+// 4. Export DB
+add_action( 'wp_ajax_mukhlesur_export_db', 'mukhlesur_ajax_export_db' );
+function mukhlesur_ajax_export_db() {
+    mukhlesur_check_ajax_security();
+    
+    $mode = isset( $_POST['mode'] ) ? sanitize_text_field( $_POST['mode'] ) : 'all';
+    $start_date = ($mode === 'custom' && !empty($_POST['startDate'])) ? sanitize_text_field( $_POST['startDate'] ) : '';
+    $end_date = ($mode === 'custom' && !empty($_POST['endDate'])) ? sanitize_text_field( $_POST['endDate'] ) : '';
+    
+    $current_table = isset( $_POST['current_table'] ) ? sanitize_text_field( $_POST['current_table'] ) : '';
+    $offset = isset( $_POST['offset'] ) ? intval( $_POST['offset'] ) : 0;
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
+    if ( empty($batch_id) ) $batch_id = 'default';
+    $extensions = isset( $_POST['extensions'] ) ? sanitize_text_field( $_POST['extensions'] ) : '';
+    
+    require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/class-db-exporter.php';
+    
+    if ( $offset === 0 ) {
+        mukhlesur_update_manifest_state($batch_id, 'db', 'processing');
+    }
+    
+    $exporter = new Mukhlesur_DB_Exporter( $mode, $start_date, $end_date, $current_table, $offset, $batch_id, $extensions );
+    $result = $exporter->process();
+    
+    wp_send_json_success( $result );
+}
+
+// 5. Generate ZIP
+add_action( 'wp_ajax_mukhlesur_generate_zip', 'mukhlesur_ajax_generate_zip' );
+function mukhlesur_ajax_generate_zip() {
+    mukhlesur_check_ajax_security();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
+    if ( empty($batch_id) ) $batch_id = 'default';
+    $maxSize = isset( $_POST['maxSize'] ) ? intval( $_POST['maxSize'] ) : 200;
+    $target_folder = isset( $_POST['target_folder'] ) ? mukhlesur_sanitize_target_folder( $_POST['target_folder'] ) : '';
+    $offset = isset( $_POST['offset'] ) ? intval( $_POST['offset'] ) : 0;
+    $part_num = isset( $_POST['part_num'] ) ? intval( $_POST['part_num'] ) : 1;
+    $current_raw_size = isset( $_POST['current_raw_size'] ) ? intval( $_POST['current_raw_size'] ) : 0;
+    
+    require_once MUKHLESUR_EXPORTER_PLUGIN_DIR . 'includes/class-zip-maker.php';
+    
+    if ( $offset === 0 && $part_num === 1 ) {
+        mukhlesur_update_manifest_state($batch_id, $target_folder, 'processing');
+    }
+    
+    $zipper = new Mukhlesur_Zip_Maker( $batch_id, $maxSize, $target_folder, $offset, $part_num, $current_raw_size );
+    $result = $zipper->create_zip();
+    
+    if ( is_array($result) ) {
+        // Manually read and deep-merge raw_files to prevent shallow overwrite and duplicates
+        $upload_dir = wp_upload_dir();
+        $manifest_path = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id . '/manifest.json';
+        $existing_raw_files = array();
+        
+        if (file_exists($manifest_path)) {
+            $manifest_data = json_decode(file_get_contents($manifest_path), true);
+            if (isset($manifest_data['items'][$target_folder]['raw_files'])) {
+                $existing_raw_files = $manifest_data['items'][$target_folder]['raw_files'];
+            }
+        }
+        
+        $merged_files = array();
+        foreach ($existing_raw_files as $f) {
+            if (isset($f['file'])) {
+                $merged_files[$f['file']] = $f;
+            }
+        }
+        
+        if (!empty($result['raw_files'])) {
+            foreach ($result['raw_files'] as $f) {
+                if (isset($f['file'])) {
+                    $merged_files[$f['file']] = $f;
+                }
+            }
+        }
+        
+        $final_raw_files = array_values($merged_files);
+        $status = !empty($result['is_done']) ? 'compressed' : 'processing';
+        $extra_data = array('raw_files' => $final_raw_files);
+        
+        if (!empty($result['zip_urls'])) {
+            $extra_data['chunks'] = $result['zip_urls'];
+        }
+        
+        mukhlesur_update_manifest_state($batch_id, $target_folder, $status, $extra_data);
+        
+        wp_send_json_success( $result );
+    } else {
+        wp_send_json_error( 'Failed to create ZIP chunks' );
+    }
+}
+
+// 6. Optimize DB (Add Index)
+add_action( 'wp_ajax_mukhlesur_optimize_db', 'mukhlesur_ajax_optimize_db' );
+function mukhlesur_ajax_optimize_db() {
+    mukhlesur_check_ajax_security();
+    
+    global $wpdb;
+    
+    // Check if index exists
+    $index_exists = $wpdb->get_row("SHOW INDEX FROM {$wpdb->posts} WHERE Key_name = 'idx_post_date'");
+    
+    if ( $index_exists ) {
+        wp_send_json_success( 'Index already exists.' );
+    } else {
+        // Attempt to create index
+        $result = $wpdb->query("ALTER TABLE {$wpdb->posts} ADD INDEX idx_post_date (post_date)");
+        
+        if ( $result !== false ) {
+            wp_send_json_success( 'Index created successfully!' );
+        } else {
+            wp_send_json_error( 'Failed to create index. Your database user might not have ALTER privileges. Please run the SQL manually.' );
+        }
+    }
+}
+
+// 7. Check Existing Zips for State Persistence
+add_action( 'wp_ajax_mukhlesur_check_existing_zips', 'mukhlesur_ajax_check_existing_zips' );
+function mukhlesur_ajax_check_existing_zips() {
+    mukhlesur_check_ajax_security();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
+    if ( empty($batch_id) ) $batch_id = 'default';
+    
+    $upload_dir = wp_upload_dir();
+    $base_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    
+    $check_zips = function($target_folder) use ($base_export_dir, $batch_id) {
+        $safe_name = empty($target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
+        $glob_dir = str_replace('\\', '/', $base_export_dir);
+        clearstatcache();
+        $zip_files = glob($glob_dir . '/' . $batch_id . '_' . $safe_name . '_part*.zip');
+        
+        if (!empty($zip_files)) {
+            $urls = array();
+            foreach ($zip_files as $z) {
+                $urls[] = array(
+                    'file' => basename($z),
+                    'url' => admin_url('admin-ajax.php?action=mukhlesur_download_zip&batch_id=' . $batch_id . '&file=' . basename($z) . '&_wpnonce=' . wp_create_nonce('mukhlesur_exporter_nonce'))
+                );
+            }
+            return array('is_zipped' => true, 'zip_urls' => $urls);
+        }
+        return array('is_zipped' => false, 'zip_urls' => array());
+    };
+    
+    $db_info = $check_zips('db');
+    $posts_info = $check_zips('posts');
+    
+    wp_send_json_success( array(
+        'db' => $db_info,
+        'posts' => $posts_info
+    ) );
+}
+
+// 8. Init Manifest (Atomic Write)
+add_action( 'wp_ajax_mukhlesur_init_manifest', 'mukhlesur_ajax_init_manifest' );
+function mukhlesur_ajax_init_manifest() {
+    mukhlesur_check_ajax_security();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : '';
+    $config_json = isset( $_POST['config'] ) ? stripslashes($_POST['config']) : '{}';
+    
+    if ( empty( $batch_id ) ) {
+        wp_send_json_error( 'No batch ID' );
+    }
+    
+    $upload_dir = wp_upload_dir();
+    $batch_dir = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id;
+    
+    if ( ! file_exists( $batch_dir ) ) {
+        wp_mkdir_p( $batch_dir );
+    }
+    
+    $manifest_path = $batch_dir . '/manifest.json';
+    
+    // Only init if it doesn't exist to prevent overwriting progress
+    if ( ! file_exists( $manifest_path ) ) {
+        $initial_state = array(
+            'batch_id' => $batch_id,
+            'config' => json_decode($config_json, true),
+            'created_at' => current_time('mysql'),
+            'status' => 'pending',
+            'items' => array()
+        );
+        
+        // Atomic Write
+        $temp_path = $manifest_path . '.tmp';
+        file_put_contents( $temp_path, wp_json_encode( $initial_state, JSON_PRETTY_PRINT ) );
+        rename( $temp_path, $manifest_path );
+    }
+    
+    wp_send_json_success( 'Manifest initialized' );
+}
+
+// 9. Get Batch History
+add_action( 'wp_ajax_mukhlesur_get_batch_history', 'mukhlesur_ajax_get_batch_history' );
+function mukhlesur_ajax_get_batch_history() {
+    mukhlesur_check_ajax_security();
+    
+    $upload_dir = wp_upload_dir();
+    $export_dir = $upload_dir['basedir'] . '/mukhlesur_export';
+    
+    $history = array();
+    
+    if ( file_exists( $export_dir ) ) {
+        $glob_dir = str_replace('\\', '/', $export_dir);
+        $directories = glob( $glob_dir . '/*', GLOB_ONLYDIR );
+        if ( $directories ) {
+            foreach ( $directories as $dir ) {
+                $batch_id = basename( $dir );
+                $manifest_path = $dir . '/manifest.json';
+                
+                $date_str = date( 'Y-m-d H:i:s', filemtime( $dir ) );
+                
+                if ( file_exists( $manifest_path ) ) {
+                    $manifest = json_decode( file_get_contents( $manifest_path ), true );
+                    if ( isset( $manifest['created_at'] ) ) {
+                        $date_str = $manifest['created_at'];
+                    }
+                }
+                
+                $history[] = array(
+                    'id' => $batch_id,
+                    'date' => $date_str
+                );
+            }
+        }
+    }
+    
+    // Sort by date desc
+    usort($history, function($a, $b) {
+        return strtotime($b['date']) - strtotime($a['date']);
+    });
+    
+    wp_send_json_success( $history );
+}
+
+// 10. Delete Zip (Soft Delete in manifest)
+add_action( 'wp_ajax_mukhlesur_delete_zip', 'mukhlesur_ajax_delete_zip' );
+function mukhlesur_ajax_delete_zip() {
+    mukhlesur_check_ajax_security();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : '';
+    $target_folder = isset( $_POST['target_folder'] ) ? mukhlesur_sanitize_target_folder( $_POST['target_folder'] ) : '';
+    
+    if ( empty( $batch_id ) || empty( $target_folder ) ) {
+        wp_send_json_error( 'Invalid request' );
+    }
+    
+    $base_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $safe_name = preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
+    
+    // Delete actual files
+    $glob_dir = str_replace('\\', '/', $base_export_dir);
+    $zip_files = glob($glob_dir . '/' . $batch_id . '_' . $safe_name . '_part*.zip');
+    if ( !empty($zip_files) ) {
+        foreach ( $zip_files as $file ) {
+            @unlink($file);
+        }
+    }
+    
+    // Update manifest.json (Soft Delete)
+    // Update manifest.json (Soft Delete)
+    // Key must match generate_zip()'s manifest key ($target_folder) for state consistency
+    mukhlesur_update_manifest_state($batch_id, $target_folder, 'deleted');
+    
+    wp_send_json_success( 'Deleted successfully' );
+}
+
+// 11. Delete Entire Batch
+add_action( 'wp_ajax_mukhlesur_delete_entire_batch', 'mukhlesur_ajax_delete_entire_batch' );
+function mukhlesur_ajax_delete_entire_batch() {
+    mukhlesur_check_ajax_security();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : '';
+    
+    if ( empty( $batch_id ) ) {
+        wp_send_json_error( 'Invalid request' );
+    }
+    
+    $upload_dir = wp_upload_dir();
+    $batch_dir = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id;
+    $private_batch_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/' . $batch_id;
+    
+    if ( file_exists( $batch_dir ) ) {
+        $cleanup_files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator( $batch_dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        
+        foreach ( $cleanup_files as $file ) {
+            $path = $file->getRealPath();
+            if ( $file->isDir() ) {
+                @rmdir($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($batch_dir);
+    }
+    if ( file_exists( $private_batch_dir ) ) {
+        $cleanup_files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator( $private_batch_dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        
+        foreach ( $cleanup_files as $file ) {
+            $path = $file->getRealPath();
+            if ( $file->isDir() ) {
+                @rmdir($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($private_batch_dir);
+    }
+    
+    // Delete all zips for this batch
+    $zips_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $glob_dir = str_replace('\\', '/', $zips_dir);
+    $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');
+    if ( !empty($zip_files) ) {
+        foreach ( $zip_files as $file ) {
+            @unlink($file);
+        }
+    }
+    
+    wp_send_json_success( 'Entire batch deleted successfully' );
+}
+
+// 14. Download ZIP File
+add_action( 'wp_ajax_mukhlesur_download_zip', 'mukhlesur_ajax_download_zip' );
+function mukhlesur_ajax_download_zip() {
+    // Basic capabilities check (Nonce not strictly needed for a direct GET download link, but good for security)
+    if ( ! current_user_can( 'manage_options' ) ) {
+        wp_die( 'Unauthorized' );
+    }
+    
+    // CSRF protection for download links
+    check_ajax_referer( 'mukhlesur_exporter_nonce', '_wpnonce' );
+    
+    // We expect batch_id and file in the GET request
+    $batch_id = isset( $_GET['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_GET['batch_id'] ) : '';
+    $file = isset( $_GET['file'] ) ? sanitize_file_name( wp_unslash( $_GET['file'] ) ) : '';
+    
+    if ( empty( $batch_id ) || empty( $file ) ) {
+        wp_die( 'Invalid request' );
+    }
+    
+    $zips_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $file_path = $zips_dir . '/' . $file;
+    
+    // Ensure the requested file actually belongs to the specified batch_id
+    if ( strpos( $file, $batch_id . '_' ) !== 0 ) {
+        wp_die( 'Access denied' );
+    }
+    
+    if ( !file_exists( $file_path ) ) {
+        wp_die( 'File not found' );
+    }
+    
+    // Verify path containment
+    if ( !mukhlesur_validate_path_containment( $file_path, $zips_dir ) ) {
+        wp_die( 'Invalid file path' );
+    }
+    
+    // Serve the file
+    header('Content-Description: File Transfer');
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="' . basename($file_path) . '"');
+    header('Expires: 0');
+    header('Cache-Control: must-revalidate');
+    header('Pragma: public');
+    header('Content-Length: ' . filesize($file_path));
+    
+    // Clean all output buffers before sending file to prevent memory exhaustion
+    if (ob_get_level()) {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+    }
+    
+    readfile($file_path);
+    exit;
+}
+
+// 12. Report Failure
+add_action( 'wp_ajax_mukhlesur_report_failure', 'mukhlesur_ajax_report_failure' );
+function mukhlesur_ajax_report_failure() {
+    mukhlesur_check_ajax_security();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : '';
+    $item_key = isset( $_POST['item_key'] ) ? mukhlesur_sanitize_target_folder( $_POST['item_key'] ) : '';
+    $error_msg = isset( $_POST['error_msg'] ) ? sanitize_textarea_field( $_POST['error_msg'] ) : 'Unknown error';
+    
+    if ( !empty($batch_id) && !empty($item_key) ) {
+        mukhlesur_update_manifest_state($batch_id, $item_key, 'failed', array('error' => $error_msg));
+        wp_send_json_success('Failure reported');
+    }
+    wp_send_json_error('Invalid parameters');
+}
+
+// 13. Mark Downloaded
+add_action( 'wp_ajax_mukhlesur_mark_downloaded', 'mukhlesur_ajax_mark_downloaded' );
+function mukhlesur_ajax_mark_downloaded() {
+    mukhlesur_check_ajax_security();
+    
+    $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : '';
+    $item_key = isset( $_POST['item_key'] ) ? mukhlesur_sanitize_target_folder( $_POST['item_key'] ) : '';
+    
+    if ( !empty($batch_id) && !empty($item_key) ) {
+        mukhlesur_update_manifest_state($batch_id, $item_key, 'downloaded');
+        wp_send_json_success('Marked as downloaded');
+    }
+    wp_send_json_error('Invalid parameters');
+}
+
+// 15. Manual Clean All Staging Files (Shared Hosting Disk Cleanup)
+add_action( 'wp_ajax_mukhlesur_clean_all_staging', 'mukhlesur_ajax_clean_all_staging' );
+function mukhlesur_ajax_clean_all_staging() {
+    mukhlesur_check_ajax_security();
+
+    $upload_dir = wp_upload_dir();
+    $dirs = array(
+        $upload_dir['basedir'] . '/mukhlesur_export',
+        WP_CONTENT_DIR . '/mukhlesur_private_exports'
+    );
+
+    $deleted_files = 0;
+    foreach ( $dirs as $dir ) {
+        if ( ! file_exists( $dir ) ) continue;
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator( $dir, RecursiveDirectoryIterator::SKIP_DOTS ),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ( $it as $file ) {
+            $path = $file->getRealPath();
+            if ( $file->isDir() ) {
+                @rmdir( $path );
+            } else {
+                if ( @unlink( $path ) ) $deleted_files++;
+            }
+        }
+        @rmdir( $dir );
+    }
+
+    wp_send_json_success( array( 'deleted_files' => $deleted_files ) );
+}

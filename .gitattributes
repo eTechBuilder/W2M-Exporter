@@ -1,0 +1,6 @@
+# Exclude documentation, dev notes, and pre-built zips from GitHub release archives
+*.md export-ignore
+*.zip export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore
+.github export-ignore
