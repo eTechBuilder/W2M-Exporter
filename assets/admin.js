@@ -582,8 +582,26 @@ jQuery(document).ready(function($) {
         doMediaChunk(startOffset, config, btn, filterVal);
     }
 
+    function ajaxPostWithRetry(payload, onSuccess, onFinalFail, onRetry, maxRetries = 3, attempt = 0) {
+        $.post(mukhlesur_ajax.ajax_url, payload, onSuccess).fail(function(jqXHR, textStatus, errorThrown) {
+            let status = jqXHR ? (jqXHR.status || 0) : 0;
+            let isTransient = (status === 0 || status === 429 || status >= 500);
+            if (isTransient && attempt < maxRetries) {
+                let nextAttempt = attempt + 1;
+                if (typeof onRetry === 'function') {
+                    onRetry(nextAttempt, maxRetries, status);
+                }
+                setTimeout(function() {
+                    ajaxPostWithRetry(payload, onSuccess, onFinalFail, onRetry, maxRetries, nextAttempt);
+                }, 3000);
+            } else {
+                onFinalFail(jqXHR, textStatus, errorThrown);
+            }
+        });
+    }
+
     function doMediaChunk(offset, config, btn, progId) {
-        $.post(mukhlesur_ajax.ajax_url, {
+        let payload = {
             action: 'mukhlesur_process_media',
             nonce: mukhlesur_ajax.nonce,
             batch_id: config.batch_id,
@@ -593,7 +611,8 @@ jQuery(document).ready(function($) {
             extensions: config.extensions,
             filterType: config.filterType,
             filterVal: config.filterVal
-        }, function(response) {
+        };
+        ajaxPostWithRetry(payload, function(response) {
             if (response.success) {
                 let data = response.data;
                 
@@ -621,11 +640,14 @@ jQuery(document).ready(function($) {
                 btn.prop('disabled', false).text('Compress Media');
                 reportFailure(config.batch_id, (config.filterType === 'all' ? 'media' : 'media/' + String(config.filterVal || '').replace(/-/g, '/')), response.data);
             }
-        }).fail(function(jqXHR, textStatus, errorThrown) {
+        }, function(jqXHR, textStatus, errorThrown) {
             setExportRunning(false);
             alert('Media Server Error');
             btn.prop('disabled', false).text('Resume Media ⟳');
             reportFailure(config.batch_id, (config.filterType === 'all' ? 'media' : 'media/' + String(config.filterVal || '').replace(/-/g, '/')), textStatus + ': ' + errorThrown);
+        }, function(attempt, maxRetries, status) {
+            let prefix = $('#media-prog-text-' + progId).text().split('|')[0];
+            $('#media-prog-text-' + progId).text(prefix + '| Temporary error (' + status + '), retrying (' + attempt + '/' + maxRetries + ')...').css('color', '#dba617');
         });
     }
 
@@ -661,7 +683,7 @@ jQuery(document).ready(function($) {
             endDate: $('#db_end_date').val(),
             tables: tables,
             extensions: state.extensions,
-            batchSize: 50 // Fixed safe batch for posts
+            batchSize: 25 // Safe batch size for posts on low-end shared hosting
         };
 
         let needsMediaMap = tables.includes('posts') || tables.includes('media');
@@ -705,7 +727,7 @@ jQuery(document).ready(function($) {
     });
 
     function startPostsChunking(offset, config, btn, onComplete) {
-        $.post(mukhlesur_ajax.ajax_url, {
+        let payload = {
             action: 'mukhlesur_process_posts',
             nonce: mukhlesur_ajax.nonce,
             batch_id: config.batch_id,
@@ -714,7 +736,8 @@ jQuery(document).ready(function($) {
             mode: config.mode,
             startDate: config.startDate,
             endDate: config.endDate
-        }, function(response) {
+        };
+        ajaxPostWithRetry(payload, function(response) {
             if(response.success) {
                 let data = response.data;
                 $('#progress-title').text('Posts Progress:');
@@ -735,11 +758,13 @@ jQuery(document).ready(function($) {
                 btn.prop('disabled', false).text('🚀 Start Export & Compress');
                 reportFailure(config.batch_id, 'posts', response.data);
             }
-        }).fail(function(jqXHR, textStatus, errorThrown) {
+        }, function(jqXHR, textStatus, errorThrown) {
             setExportRunning(false);
             alert('Posts Server Error');
             btn.prop('disabled', false).text('🚀 Start Export & Compress');
             reportFailure(config.batch_id, 'posts', textStatus + ': ' + errorThrown);
+        }, function(attempt, maxRetries, status) {
+            $('#status-combined').text('Temporary server error (' + status + '), retrying Posts (' + attempt + '/' + maxRetries + ')...').css('color', '#dba617');
         });
     }
 
@@ -764,7 +789,7 @@ jQuery(document).ready(function($) {
         let statusText = `Step 2/3: Exporting Core Database (${currentTable})`;
         $('#status-combined').text(statusText);
 
-        $.post(mukhlesur_ajax.ajax_url, {
+        let payload = {
             action: 'mukhlesur_export_db',
             nonce: mukhlesur_ajax.nonce,
             batch_id: config.batch_id,
@@ -774,7 +799,8 @@ jQuery(document).ready(function($) {
             current_table: currentTable,
             offset: offset,
             extensions: config.extensions
-        }, function(response) {
+        };
+        ajaxPostWithRetry(payload, function(response) {
             if (response.success) {
                 let data = response.data;
                 
@@ -802,16 +828,18 @@ jQuery(document).ready(function($) {
                 btn.prop('disabled', false).text('🚀 Start Export & Compress');
                 reportFailure(config.batch_id, 'db', response.data);
             }
-        }).fail(function(jqXHR, textStatus, errorThrown) {
+        }, function(jqXHR, textStatus, errorThrown) {
             setExportRunning(false);
             alert('DB Server Error');
             btn.prop('disabled', false).text('🚀 Start Export & Compress');
             reportFailure(config.batch_id, 'db', textStatus + ': ' + errorThrown);
+        }, function(attempt, maxRetries, status) {
+            $('#status-combined').text('Temporary server error (' + status + '), retrying DB (' + attempt + '/' + maxRetries + ')...').css('color', '#dba617');
         });
     }
     
     function generateZipChunked(targetFolder, config, state, deferred, htmlRef, offset = 0, partNum = 1, currentRawSize = 0) {
-        $.post(mukhlesur_ajax.ajax_url, {
+        let payload = {
             action: 'mukhlesur_generate_zip',
             nonce: mukhlesur_ajax.nonce,
             batch_id: config.batch_id,
@@ -820,7 +848,8 @@ jQuery(document).ready(function($) {
             offset: offset,
             part_num: partNum,
             current_raw_size: currentRawSize
-        }, function(res) {
+        };
+        ajaxPostWithRetry(payload, function(res) {
             if (res.success) {
                 if (!res.data.is_done) {
                     if (targetFolder === 'db' || targetFolder === 'posts') {
@@ -851,10 +880,14 @@ jQuery(document).ready(function($) {
                 reportFailure(config.batch_id, targetFolder, errMsg);
                 deferred.reject(errMsg);
             }
-        }).fail(function(jqXHR, textStatus, errorThrown) {
+        }, function(jqXHR, textStatus, errorThrown) {
             let errMsg = 'HTTP ' + (jqXHR.status || 0) + ' (' + (errorThrown || textStatus || 'Server Timeout') + ')';
             reportFailure(config.batch_id, targetFolder, 'ZIP Gen Server Error: ' + errMsg);
             deferred.reject(errMsg);
+        }, function(attempt, maxRetries, status) {
+            if (targetFolder === 'db' || targetFolder === 'posts') {
+                $('#status-combined').text('Temporary error (' + status + '), retrying ZIP (' + attempt + '/' + maxRetries + ')...').css('color', '#dba617');
+            }
         });
         return deferred.promise();
     }

@@ -10,7 +10,7 @@ class Mukhlesur_DB_Exporter {
     private $end_date;
     private $current_table;
     private $offset;
-    private $limit = 1000;
+    private $limit = 500;
 
     private $extensions;
     
@@ -45,6 +45,13 @@ class Mukhlesur_DB_Exporter {
     
     public function process() {
         global $wpdb;
+
+        if ( function_exists( 'set_time_limit' ) ) {
+            @set_time_limit( 0 );
+        }
+        if ( function_exists( 'wp_raise_memory_limit' ) ) {
+            @wp_raise_memory_limit( 'admin' );
+        }
 
         if ( empty( $this->export_dir ) ) {
             return new WP_Error( 'invalid_export_dir', 'Invalid or unwritable export directory.' );
@@ -81,6 +88,7 @@ class Mukhlesur_DB_Exporter {
                     $user_meta_map[$mr->user_id][$mr->meta_key] = $mr->meta_value;
                 }
                 
+                $site_url = get_bloginfo('url');
                 foreach ($wp_users as $u) {
                     $user_obj = new WP_User($u->ID);
                     $roles = $user_obj->roles;
@@ -108,7 +116,7 @@ class Mukhlesur_DB_Exporter {
 
                     $users_data[] = array(
                         'wp_original_id' => $u->ID,
-                        'source_site' => get_bloginfo('url'),
+                        'source_site' => $site_url,
                         'username' => rtrim( $safe_username ),
                         'email' => $u->user_email,
                         'display_name' => $u->display_name,
@@ -356,6 +364,7 @@ class Mukhlesur_DB_Exporter {
             ", $this->limit, $this->offset) );
             
             if (!empty($attachments)) {
+                $site_url = get_bloginfo('url');
                 foreach ( $attachments as $att ) {
                     $alt_text = $att->alt_text ?? '';
                     
@@ -399,7 +408,7 @@ class Mukhlesur_DB_Exporter {
                     
                     $media_data[] = array(
                         'wp_original_id' => $att->ID,
-                        'source_site' => get_bloginfo('url'),
+                        'source_site' => $site_url,
                         'title' => $att->post_title,
                         'url' => $new_url,
                         'filename' => basename($new_url),

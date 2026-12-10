@@ -39,6 +39,13 @@ class Mukhlesur_JSON_Converter {
     public function process() {
         global $wpdb;
 
+        if ( function_exists( 'set_time_limit' ) ) {
+            @set_time_limit( 0 );
+        }
+        if ( function_exists( 'wp_raise_memory_limit' ) ) {
+            @wp_raise_memory_limit( 'admin' );
+        }
+
         if ( empty( $this->export_dir ) ) {
             return new WP_Error( 'invalid_export_dir', 'Invalid or unwritable export directory.' );
         }

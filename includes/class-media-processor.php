@@ -39,6 +39,13 @@ class Mukhlesur_Media_Processor {
     public function process() {
         global $wpdb;
 
+        if ( function_exists( 'set_time_limit' ) ) {
+            @set_time_limit( 0 );
+        }
+        if ( function_exists( 'wp_raise_memory_limit' ) ) {
+            @wp_raise_memory_limit( 'image' );
+        }
+
         if ( empty( $this->export_dir ) ) {
             return new WP_Error( 'invalid_export_dir', 'Invalid or unwritable export directory.' );
         }
@@ -81,8 +88,14 @@ class Mukhlesur_Media_Processor {
         // Count total attachments for progress bar
         $total = $wpdb->get_var( "SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_type = 'attachment' AND {$mime_clause} {$filter_clause}" );
         
-        // Use a safe batch limit based on maxSize approximation (10 items per batch to be safe on shared hosting)
-        $limit = 10;
+        // Dynamic batch size based on CPU cost so ultra-cheap shared hosting never hits 30s timeouts
+        if ( $this->compression === 'avif' ) {
+            $limit = 4;
+        } elseif ( $this->compression === 'webp' ) {
+            $limit = 8;
+        } else {
+            $limit = 25;
+        }
         
         // Get chunk
         $attachments = $wpdb->get_results( $wpdb->prepare(
