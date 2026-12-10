@@ -791,12 +791,14 @@ jQuery(document).ready(function($) {
                     deferred.resolve();
                 }
             } else {
-                reportFailure(config.batch_id, targetFolder, 'ZIP Generation returned false');
-                deferred.reject();
+                let errMsg = (res && res.data) ? res.data : 'ZIP Generation returned false';
+                reportFailure(config.batch_id, targetFolder, errMsg);
+                deferred.reject(errMsg);
             }
         }).fail(function(jqXHR, textStatus, errorThrown) {
-            reportFailure(config.batch_id, targetFolder, 'ZIP Gen Server Error: ' + textStatus);
-            deferred.reject();
+            let errMsg = 'HTTP ' + (jqXHR.status || 0) + ' (' + (errorThrown || textStatus || 'Server Timeout') + ')';
+            reportFailure(config.batch_id, targetFolder, 'ZIP Gen Server Error: ' + errMsg);
+            deferred.reject(errMsg);
         });
         return deferred.promise();
     }
@@ -879,9 +881,9 @@ jQuery(document).ready(function($) {
                 $('#' + downloadAreaId).remove();
                 containerElement.append(html);
             }
-        }).fail(function() {
+        }).fail(function(errMsg) {
             setExportRunning(false);
-            alert('ZIP Error for ' + sectionName);
+            alert('ZIP Error for ' + sectionName + (errMsg ? ': ' + errMsg : ''));
             btnElement.prop('disabled', false).text('Retry ' + sectionName);
             containerElement.find('.status').text('Zipping Failed ❌').css('color', 'red');
         });

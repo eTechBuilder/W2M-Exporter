@@ -49,6 +49,9 @@ class Mukhlesur_Zip_Maker {
         if ( ! class_exists( 'ZipArchive' ) ) {
             return false;
         }
+        if ( function_exists( 'set_time_limit' ) ) {
+            @set_time_limit( 0 );
+        }
         
         if ( empty($this->target_dir) || ! file_exists( $this->target_dir ) ) {
             // Already zipped or doesn't exist
@@ -102,7 +105,7 @@ class Mukhlesur_Zip_Maker {
             return false;
         }
         
-        $limit = 1000; // Chunk size
+        $limit = 150; // Safe chunk size for shared hosting to avoid PHP timeouts
         $chunk_files = array_slice($all_files, $offset, $limit);
         
         $processed = 0;
@@ -135,6 +138,11 @@ class Mukhlesur_Zip_Maker {
             $relative_path = str_replace('\\', '/', $this->target_folder . '/' . substr( $file_path, strlen( $real_target ) + 1 ));
             
             $zip->addFile( $file_path, $relative_path );
+            // Skip wasteful DEFLATE re-compression on already-compressed media files
+            $ext_lower = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
+            if ( in_array( $ext_lower, array( 'webp', 'avif', 'jpg', 'jpeg', 'png', 'gif', 'mp4', 'webm', 'zip' ), true ) && method_exists( $zip, 'setCompressionName' ) ) {
+                $zip->setCompressionName( $relative_path, ZipArchive::CM_STORE );
+            }
             $current_raw_size += $file_size;
             
             // Collect hash incrementally
