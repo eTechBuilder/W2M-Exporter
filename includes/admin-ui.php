@@ -12,10 +12,19 @@ if ( class_exists('Imagick') ) {
     } catch (Exception $e) {}
 }
 $mukhlesur_avif_supported = $mukhlesur_has_gd_avif || $mukhlesur_has_imagick_avif;
+$mukhlesur_vault_root = function_exists( 'mukhlesur_get_private_exports_root' ) ? mukhlesur_get_private_exports_root() : '';
+$mukhlesur_is_nginx = isset( $_SERVER['SERVER_SOFTWARE'] ) && stripos( wp_unslash( $_SERVER['SERVER_SOFTWARE'] ), 'nginx' ) !== false;
+$mukhlesur_show_nginx_notice = $mukhlesur_is_nginx && ! empty( $mukhlesur_vault_root ) && function_exists( 'mukhlesur_is_outside_web_root' ) && ! mukhlesur_is_outside_web_root( $mukhlesur_vault_root );
 ?>
 <div class="wrap mukhlesur-wrap">
     <h1>🚀 W2M Exporter</h1>
     <p>Export your WordPress data seamlessly to the Mukhlesur ecosystem. Optimized for low-end shared hosting.</p>
+    <?php if ( $mukhlesur_show_nginx_notice ) : ?>
+        <div class="notice notice-warning" style="margin: 10px 0 15px;">
+            <p><strong>Nginx Security Notice:</strong> Your server uses Nginx (where <code>.htaccess</code> does not apply) and the export vault is inside the web root. Add this rule to your Nginx server block for full HTTP protection:<br>
+            <code>location ~* /mukhlesur_vault_ { deny all; return 403; }</code></p>
+        </div>
+    <?php endif; ?>
 
     <!-- 1. Global Settings Modal -->
     <div id="mukhlesur-global-modal" class="mukhlesur-modal-overlay">

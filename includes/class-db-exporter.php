@@ -102,7 +102,7 @@ class Mukhlesur_DB_Exporter {
                     $users_data[] = array(
                         'wp_original_id' => $u->ID,
                         'source_site' => get_bloginfo('url'),
-                        'username' => rtrim(mb_substr($u->user_login, 0, 48)),
+                        'username' => rtrim( function_exists( 'mb_substr' ) ? mb_substr( $u->user_login, 0, 48 ) : substr( $u->user_login, 0, 48 ) ),
                         'email' => $u->user_email,
                         'display_name' => $u->display_name,
                         'role' => $mapped_role,

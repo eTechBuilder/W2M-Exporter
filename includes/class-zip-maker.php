@@ -89,9 +89,13 @@ class Mukhlesur_Zip_Maker {
                 RecursiveIteratorIterator::LEAVES_ONLY
             );
             foreach ( $files as $name => $file ) {
+                if ( $file->isLink() ) continue;
                 if ( ! $file->isDir() ) {
                     if ( $file->getFilename() === '.mukhlesur_zip_files.json' ) continue;
-                    $files_array[] = $file->getRealPath();
+                    $real_file = $file->getRealPath();
+                    if ( $real_file && mukhlesur_validate_path_containment( $real_file, $this->target_dir ) ) {
+                        $files_array[] = $real_file;
+                    }
                 }
             }
             sort($files_array); // Ensure deterministic order across requests
@@ -117,7 +121,7 @@ class Mukhlesur_Zip_Maker {
         $raw_files = array();
         
         foreach ( $chunk_files as $file_path ) {
-            if ( !file_exists($file_path) ) continue;
+            if ( !file_exists($file_path) || is_link($file_path) || !mukhlesur_validate_path_containment($file_path, $this->target_dir) ) continue;
             
             $file_size = filesize($file_path);
             

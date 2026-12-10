@@ -56,7 +56,14 @@ if ( ! empty( $vault_dir_name ) && preg_match( '/^mukhlesur_vault_[a-f0-9]{24}$/
 }
 $persisted_vault = get_option( 'mukhlesur_vault_base_path', '' );
 if ( ! empty( $persisted_vault ) && preg_match( '/mukhlesur_vault_[a-f0-9]{24}$/', $persisted_vault ) ) {
-    $mukhlesur_rmdir( $persisted_vault );
+    $real_parent  = realpath( dirname( $persisted_vault ) );
+    $allowed_parents = array_filter( array(
+        realpath( WP_CONTENT_DIR ),
+        realpath( dirname( rtrim( ABSPATH, '/\\' ) ) ),
+    ) );
+    if ( $real_parent !== false && in_array( $real_parent, $allowed_parents, true ) ) {
+        $mukhlesur_rmdir( $persisted_vault );
+    }
 }
 delete_option( 'mukhlesur_vault_dir_name' );
 delete_option( 'mukhlesur_vault_base_path' );
