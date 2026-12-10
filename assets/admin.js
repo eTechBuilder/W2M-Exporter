@@ -526,6 +526,15 @@ jQuery(document).ready(function($) {
             let btn = $(this);
             let filterType = btn.data('filter');
             let filterVal = String(btn.attr('data-val') || '');
+            let retryZipFolder = btn.attr('data-retry-zip');
+            if (retryZipFolder) {
+                setExportRunning(true);
+                btn.prop('disabled', true).text('Zipping...');
+                let progText = $('#media-prog-text-' + filterVal);
+                progText.text(progText.text().split('|')[0] + '| Zipping...').css('color', '#f0b849');
+                generateZipForSection(retryZipFolder, progText, btn, 'Media');
+                return;
+            }
             let resumeOffset = parseInt(btn.attr('data-resume-offset') || '0', 10) || 0;
             startMediaProcess(btn, filterType, filterVal, resumeOffset);
         });
@@ -884,8 +893,15 @@ jQuery(document).ready(function($) {
         }).fail(function(errMsg) {
             setExportRunning(false);
             alert('ZIP Error for ' + sectionName + (errMsg ? ': ' + errMsg : ''));
-            btnElement.prop('disabled', false).text('Retry ' + sectionName);
-            containerElement.find('.status').text('Zipping Failed ❌').css('color', 'red');
+            btnElement.attr('data-retry-zip', targetFolder).prop('disabled', false).text('Retry ' + sectionName);
+            if (containerElement && containerElement.length) {
+                if (containerElement.hasClass('media-status-text')) {
+                    let prefixText = containerElement.text().split('|')[0];
+                    containerElement.text(prefixText + '| Zipping Failed ❌').css('color', 'red');
+                } else {
+                    containerElement.find('.status').text('Zipping Failed ❌').css('color', 'red');
+                }
+            }
         });
     }
     

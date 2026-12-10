@@ -129,6 +129,8 @@ class Mukhlesur_GitHub_Updater {
                 'banners'     => array(),
             );
             $transient->response[ $this->plugin_basename ] = $plugin_data;
+        } else {
+            unset( $transient->response[ $this->plugin_basename ] );
         }
 
         return $transient;
