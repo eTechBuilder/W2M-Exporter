@@ -87,11 +87,12 @@ class Mukhlesur_Media_Processor {
                 
                 // Mukhlesur Requirement: Append ID to prevent duplicates (Duplicate Image Prevention)
                 $new_name = $base_name . '-' . $attachment->ID;
+                $is_image = wp_attachment_is_image( $attachment->ID );
                 
-                // Compression logic (Filename adjustment)
-                if ( $this->compression === 'webp' ) {
+                // Compression logic (Only compress actual images, never PDFs/videos)
+                if ( $is_image && $this->compression === 'webp' ) {
                     $new_name .= '.webp';
-                } elseif ( $this->compression === 'avif' ) {
+                } elseif ( $is_image && $this->compression === 'avif' ) {
                     $new_name .= '.avif';
                 } else {
                     $new_name .= '.' . $ext;
@@ -108,7 +109,7 @@ class Mukhlesur_Media_Processor {
                 }
                 
                 // Copy/Compress file to export directory
-                if ( $this->compression === 'webp' || $this->compression === 'avif' ) {
+                if ( $is_image && ( $this->compression === 'webp' || $this->compression === 'avif' ) ) {
                     $editor = wp_get_image_editor( $file_path );
                     if ( ! is_wp_error( $editor ) ) {
                         $saved = $editor->save( $full_dest_dir . '/' . $new_name, 'image/' . $this->compression );

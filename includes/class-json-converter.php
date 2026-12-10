@@ -258,8 +258,11 @@ class Mukhlesur_JSON_Converter {
             $tags = $terms_data[$p->ID]['post_tag'] ?? array();
 
             // Word/Char count & 6-bit Content Health flags + SEO score
-            $plain_text = trim(preg_replace('/\s+/u', ' ', wp_strip_all_tags($content)));
-            $word_count = $plain_text !== '' ? count(preg_split('/\s+/u', $plain_text)) : 0;
+            $stripped_text = wp_strip_all_tags($content);
+            $normalized_text = preg_replace('/\s+/u', ' ', $stripped_text);
+            $plain_text = trim($normalized_text !== null ? $normalized_text : $stripped_text);
+            $words = $plain_text !== '' ? preg_split('/\s+/u', $plain_text) : array();
+            $word_count = is_array($words) ? count($words) : 0;
             $char_count = mb_strlen($plain_text);
 
             $flags = 0;

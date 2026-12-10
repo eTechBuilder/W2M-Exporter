@@ -674,10 +674,12 @@ jQuery(document).ready(function($) {
         }, function(res) {
             if (res.success) {
                 if (!res.data.is_done) {
-                    $('#status-combined').text(`Zipping ${targetFolder}... (Large exports may slow down slightly, this is normal)`).css('color', '#f0b849');
-                    $('#progress-title').text(`Zipping Progress (${targetFolder}):`);
-                    $('#count-posts').text(`${res.data.offset} files added`);
-                    $('#progress-posts').css({'width': '100%', 'background': '#2271b1'}); // Blue for Zipping
+                    if (targetFolder === 'db' || targetFolder === 'posts') {
+                        $('#status-combined').text(`Zipping ${targetFolder}... (Large exports may slow down slightly, this is normal)`).css('color', '#f0b849');
+                        $('#progress-title').text(`Zipping Progress (${targetFolder}):`);
+                        $('#count-posts').text(`${res.data.offset} files added`);
+                        $('#progress-posts').css({'width': '100%', 'background': '#2271b1'}); // Blue for Zipping
+                    }
                     
                     generateZipChunked(targetFolder, config, state, deferred, htmlRef, res.data.offset, res.data.part_num, res.data.current_raw_size);
                 } else {
@@ -735,6 +737,12 @@ jQuery(document).ready(function($) {
         }
         
         processSequence.done(function() {
+            if (!htmlRef.val) {
+                btn.prop('disabled', false).text('🚀 Start Export & Compress');
+                $('#status-combined').text('No matching records found to export ⚠️').css('color', '#dba617');
+                $('#download-area-combined').empty();
+                return;
+            }
             btn.hide();
             $('#status-combined').text('Data Zipped ✅').css('color', '#00a32a');
             $('#download-area-combined').html(htmlRef.val);

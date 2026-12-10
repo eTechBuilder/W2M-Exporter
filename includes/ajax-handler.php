@@ -106,6 +106,7 @@ function mukhlesur_ajax_get_media_stats() {
         $zip_files = glob($glob_dir . '/' . $batch_id . '_' . $safe_name . '_part*.zip');
         
         if (!empty($zip_files)) {
+            natsort($zip_files);
             $urls = array();
             foreach ($zip_files as $file) {
                 $urls[] = array(
@@ -316,6 +317,7 @@ function mukhlesur_ajax_check_existing_zips() {
         $zip_files = glob($glob_dir . '/' . $batch_id . '_' . $safe_name . '_part*.zip');
         
         if (!empty($zip_files)) {
+            natsort($zip_files);
             $urls = array();
             foreach ($zip_files as $z) {
                 $urls[] = array(
