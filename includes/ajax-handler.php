@@ -13,7 +13,7 @@ function mukhlesur_check_ajax_security() {
 
 // Private Manifest Path Helper
 function mukhlesur_get_private_batch_dir( $batch_id ) {
-    return WP_CONTENT_DIR . '/mukhlesur_private_exports/' . $batch_id;
+    return mukhlesur_get_private_exports_root() . '/' . $batch_id;
 }
 
 // Centralized Manifest State Updater (with flock protection)
@@ -114,7 +114,7 @@ function mukhlesur_ajax_get_media_stats() {
     $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
     if ( empty($batch_id) ) $batch_id = 'default';
     
-    $zips_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $zips_dir = mukhlesur_get_private_exports_root() . '/zips';
     
     // Helper to check for zips
     $check_zips = function($target_folder) use ($zips_dir, $batch_id) {
@@ -338,7 +338,7 @@ function mukhlesur_ajax_check_existing_zips() {
     if ( empty($batch_id) ) $batch_id = 'default';
     
     $upload_dir = wp_upload_dir();
-    $base_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $base_export_dir = mukhlesur_get_private_exports_root() . '/zips';
     
     $check_zips = function($target_folder) use ($base_export_dir, $batch_id) {
         $safe_name = empty($target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
@@ -387,11 +387,7 @@ function mukhlesur_ajax_init_manifest() {
     if ( ! file_exists( $batch_dir ) ) {
         wp_mkdir_p( $batch_dir );
     }
-    if ( ! file_exists( $batch_dir . '/.htaccess' ) ) {
-        $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
-        file_put_contents( $batch_dir . '/.htaccess', $htaccess );
-        file_put_contents( $batch_dir . '/index.php', '<?php // Silence is golden' );
-    }
+    mukhlesur_protect_directory( $batch_dir );
     
     $manifest_path = $batch_dir . '/manifest.json';
     
@@ -419,7 +415,7 @@ add_action( 'wp_ajax_mukhlesur_get_batch_history', 'mukhlesur_ajax_get_batch_his
 function mukhlesur_ajax_get_batch_history() {
     mukhlesur_check_ajax_security();
     
-    $private_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+    $private_dir = mukhlesur_get_private_exports_root();
     $history = array();
     
     if ( file_exists( $private_dir ) ) {
@@ -466,7 +462,7 @@ function mukhlesur_ajax_delete_zip() {
         wp_send_json_error( 'Invalid request' );
     }
     
-    $base_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $base_export_dir = mukhlesur_get_private_exports_root() . '/zips';
     $safe_name = preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
     
     // Delete actual files
@@ -499,7 +495,7 @@ function mukhlesur_ajax_delete_entire_batch() {
     
     $upload_dir = wp_upload_dir();
     $batch_dir = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id;
-    $private_batch_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/' . $batch_id;
+    $private_batch_dir = mukhlesur_get_private_batch_dir( $batch_id );
     
     if ( function_exists('mukhlesur_delete_dir_safely') ) {
         mukhlesur_delete_dir_safely( $batch_dir );
@@ -507,7 +503,7 @@ function mukhlesur_ajax_delete_entire_batch() {
     }
     
     // Delete all zips for this batch
-    $zips_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $zips_dir = mukhlesur_get_private_exports_root() . '/zips';
     $glob_dir = str_replace('\\', '/', $zips_dir);
     $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');
     if ( !empty($zip_files) ) {
@@ -538,7 +534,7 @@ function mukhlesur_ajax_download_zip() {
     // File-specific CSRF protection for download links
     check_ajax_referer( 'mukhlesur_dl_' . $batch_id . '_' . $file, '_wpnonce' );
     
-    $zips_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+    $zips_dir = mukhlesur_get_private_exports_root() . '/zips';
     $file_path = $zips_dir . '/' . $file;
     
     // Ensure the requested file actually belongs to the specified batch_id
@@ -614,6 +610,7 @@ function mukhlesur_ajax_clean_all_staging() {
     $upload_dir = wp_upload_dir();
     $dirs = array(
         $upload_dir['basedir'] . '/mukhlesur_export',
+        mukhlesur_get_private_exports_root(),
         WP_CONTENT_DIR . '/mukhlesur_private_exports'
     );
 

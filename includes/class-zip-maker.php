@@ -22,16 +22,14 @@ class Mukhlesur_Zip_Maker {
         $this->part_num = $part_num;
         $this->current_raw_size = $current_raw_size;
         
-        $this->base_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports/zips';
+        $private_export_dir = mukhlesur_get_private_exports_root();
+        $this->base_export_dir = $private_export_dir . '/zips';
         
         if ( !file_exists($this->base_export_dir) ) {
             wp_mkdir_p($this->base_export_dir);
-            $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
-            file_put_contents($this->base_export_dir . '/.htaccess', $htaccess);
-            file_put_contents($this->base_export_dir . '/index.php', '<?php // Silence is golden');
         }
+        mukhlesur_protect_directory( $this->base_export_dir );
         
-        $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
         $this->private_batch_dir = $private_export_dir . '/' . $this->batch_id;
         
         if ( !empty($this->target_folder) ) {

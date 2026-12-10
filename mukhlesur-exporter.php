@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.2.1
+ * Version: 2.2.2
  * Requires at least: 5.6
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.1' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.2' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
@@ -90,7 +90,8 @@ add_action( 'mukhlesur_cleanup_cron', 'mukhlesur_do_cleanup' );
 function mukhlesur_do_cleanup() {
     $upload_dir = wp_upload_dir();
     $export_dir = $upload_dir['basedir'] . '/mukhlesur_export';
-    $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+    $private_export_dir = mukhlesur_get_private_exports_root();
+    $legacy_private_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
     
     $now = time();
     $seventy_two_hours = 72 * 3600;
@@ -98,7 +99,7 @@ function mukhlesur_do_cleanup() {
     // Symlink-safe recursive directory delete (never follows symlinks to external files)
     $delete_dir = 'mukhlesur_delete_dir_safely';
 
-    $cleanup_dirs = array( $export_dir, $private_export_dir );
+    $cleanup_dirs = array( $export_dir, $private_export_dir, $legacy_private_dir );
     foreach ( $cleanup_dirs as $scan_dir ) {
         if ( ! file_exists( $scan_dir ) ) continue;
         $directories = glob( $scan_dir . '/*', GLOB_ONLYDIR );
@@ -110,13 +111,15 @@ function mukhlesur_do_cleanup() {
                     $delete_dir($dir);
                     $delete_dir($export_dir . '/' . $batch_id);
                     $delete_dir($private_export_dir . '/' . $batch_id);
+                    $delete_dir($legacy_private_dir . '/' . $batch_id);
                     
-                    $zips_dir = $private_export_dir . '/zips';
-                    $glob_dir = str_replace('\\', '/', $zips_dir);
-                    $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');
-                    if ( !empty($zip_files) ) {
-                        foreach ( $zip_files as $file ) {
-                            @unlink($file);
+                    foreach ( array( $private_export_dir . '/zips', $legacy_private_dir . '/zips' ) as $zips_dir ) {
+                        $glob_dir = str_replace('\\', '/', $zips_dir);
+                        $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');
+                        if ( !empty($zip_files) ) {
+                            foreach ( $zip_files as $file ) {
+                                @unlink($file);
+                            }
                         }
                     }
                 }
@@ -125,18 +128,55 @@ function mukhlesur_do_cleanup() {
     }
 
     // Independently clean up any orphan ZIPs older than 72 hours by their own filemtime
-    $zips_dir = $private_export_dir . '/zips';
-    if ( file_exists( $zips_dir ) ) {
-        $glob_dir = str_replace('\\', '/', $zips_dir);
-        $all_zips = glob( $glob_dir . '/*.zip' );
-        if ( ! empty( $all_zips ) ) {
-            foreach ( $all_zips as $zip_file ) {
-                if ( is_file( $zip_file ) && ! is_link( $zip_file ) && ( $now - @filemtime( $zip_file ) >= $seventy_two_hours ) ) {
-                    @unlink( $zip_file );
+    foreach ( array( $private_export_dir . '/zips', $legacy_private_dir . '/zips' ) as $zips_dir ) {
+        if ( file_exists( $zips_dir ) ) {
+            $glob_dir = str_replace('\\', '/', $zips_dir);
+            $all_zips = glob( $glob_dir . '/*.zip' );
+            if ( ! empty( $all_zips ) ) {
+                foreach ( $all_zips as $zip_file ) {
+                    if ( is_file( $zip_file ) && ! is_link( $zip_file ) && ( $now - @filemtime( $zip_file ) >= $seventy_two_hours ) ) {
+                        @unlink( $zip_file );
+                    }
                 }
             }
         }
     }
+}
+
+function mukhlesur_protect_directory( $dir ) {
+    if ( empty( $dir ) || ! file_exists( $dir ) ) {
+        return;
+    }
+    if ( ! file_exists( $dir . '/.htaccess' ) ) {
+        $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
+        @file_put_contents( $dir . '/.htaccess', $htaccess );
+    }
+    if ( ! file_exists( $dir . '/web.config' ) ) {
+        $web_config = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>";
+        @file_put_contents( $dir . '/web.config', $web_config );
+    }
+    if ( ! file_exists( $dir . '/index.php' ) ) {
+        @file_put_contents( $dir . '/index.php', '<?php // Silence is golden' );
+    }
+}
+
+function mukhlesur_get_private_exports_root() {
+    $folder_name = get_option( 'mukhlesur_vault_dir_name', '' );
+    if ( empty( $folder_name ) || ! preg_match( '/^mukhlesur_vault_[a-f0-9]{24}$/', $folder_name ) ) {
+        try {
+            $rand = bin2hex( random_bytes( 12 ) );
+        } catch ( Exception $e ) {
+            $rand = substr( md5( wp_generate_password( 32, true, true ) . microtime( true ) ), 0, 24 );
+        }
+        $folder_name = 'mukhlesur_vault_' . $rand;
+        update_option( 'mukhlesur_vault_dir_name', $folder_name, false );
+    }
+    $vault_dir = WP_CONTENT_DIR . '/' . $folder_name;
+    if ( ! file_exists( $vault_dir ) ) {
+        wp_mkdir_p( $vault_dir );
+    }
+    mukhlesur_protect_directory( $vault_dir );
+    return $vault_dir;
 }
 
 function mukhlesur_delete_dir_safely( $dir ) {

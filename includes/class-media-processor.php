@@ -20,7 +20,7 @@ class Mukhlesur_Media_Processor {
         $this->filterType = $filterType;
         $this->filterVal = $filterVal;
         
-        $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+        $private_export_dir = mukhlesur_get_private_exports_root();
         $this->export_dir = $private_export_dir . '/' . $batch_id;
         
         if ( ! file_exists( $this->export_dir ) ) {

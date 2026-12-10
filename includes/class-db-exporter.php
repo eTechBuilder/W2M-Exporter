@@ -23,7 +23,7 @@ class Mukhlesur_DB_Exporter {
 
         $this->extensions = $extensions;
         
-        $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+        $private_export_dir = mukhlesur_get_private_exports_root();
         $this->export_dir = $private_export_dir . '/' . $batch_id;
         if ( ! file_exists( $this->export_dir ) ) {
             wp_mkdir_p( $this->export_dir );
@@ -33,11 +33,9 @@ class Mukhlesur_DB_Exporter {
             $this->export_dir = ''; // Prevent writing if invalid
         }
         
-        // SECURITY: Protect exported JSON files from public access (Apache 2.2 & 2.4+)
-        if ( !empty($this->export_dir) && ! file_exists( $this->export_dir . '/.htaccess' ) ) {
-            $htaccess = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder Deny,Allow\nDeny from all\n</IfModule>";
-            file_put_contents($this->export_dir . '/.htaccess', $htaccess);
-            file_put_contents($this->export_dir . '/index.php', '<?php // Silence is golden');
+        // SECURITY: Protect exported JSON files from public access (Apache, IIS & PHP)
+        if ( !empty($this->export_dir) ) {
+            mukhlesur_protect_directory( $this->export_dir );
         }
     }
     

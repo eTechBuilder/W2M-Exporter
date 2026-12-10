@@ -20,7 +20,7 @@ class Mukhlesur_JSON_Converter {
         $this->start_date = $start_date;
         $this->end_date = $end_date;
         
-        $private_export_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
+        $private_export_dir = mukhlesur_get_private_exports_root();
         $this->export_dir = $private_export_dir . '/' . $batch_id;
         
         if ( ! file_exists( $this->export_dir ) ) {
