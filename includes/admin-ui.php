@@ -53,7 +53,12 @@ $mukhlesur_show_nginx_notice = $mukhlesur_is_nginx && ! empty( $mukhlesur_vault_
                     <th scope="row"><label for="global_max_size">Maximum Export Chunk Size</label></th>
                     <td>
                         <select id="global_max_size" name="global_max_size">
-                            <option value="200">200mb</option>
+                            <option value="5">5mb (Free Hosting / InfinityFree)</option>
+                            <option value="10">10mb (Free Hosting)</option>
+                            <option value="25">25mb (Basic Shared)</option>
+                            <option value="50">50mb (Shared Hosting)</option>
+                            <option value="100">100mb</option>
+                            <option value="200" selected>200mb (Recommended)</option>
                             <option value="300">300mb</option>
                             <option value="400">400mb</option>
                             <option value="500">500mb</option>

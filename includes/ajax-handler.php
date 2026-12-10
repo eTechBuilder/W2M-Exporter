@@ -64,7 +64,7 @@ function mukhlesur_ajax_process_media() {
     $offset = isset( $_POST['offset'] ) ? max( 0, intval( $_POST['offset'] ) ) : 0;
     $raw_comp = isset( $_POST['compression'] ) ? sanitize_text_field( wp_unslash( $_POST['compression'] ) ) : 'none';
     $compression = in_array( $raw_comp, array( 'none', 'webp', 'avif' ), true ) ? $raw_comp : 'none';
-    $maxSize = isset( $_POST['maxSize'] ) ? min( max( 10, intval( $_POST['maxSize'] ) ), 2048 ) : 200;
+    $maxSize = isset( $_POST['maxSize'] ) ? min( max( 5, intval( $_POST['maxSize'] ) ), 2048 ) : 200;
     $extensions = isset( $_POST['extensions'] ) ? sanitize_text_field( wp_unslash( $_POST['extensions'] ) ) : '';
     $filterType = isset( $_POST['filterType'] ) ? sanitize_text_field( wp_unslash( $_POST['filterType'] ) ) : 'all';
     $filterVal = isset( $_POST['filterVal'] ) ? sanitize_text_field( wp_unslash( $_POST['filterVal'] ) ) : '';
@@ -247,7 +247,7 @@ function mukhlesur_ajax_generate_zip() {
     
     $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( wp_unslash( $_POST['batch_id'] ) ) : 'default';
     if ( empty($batch_id) ) $batch_id = 'default';
-    $maxSize = isset( $_POST['maxSize'] ) ? min( max( 10, intval( $_POST['maxSize'] ) ), 2048 ) : 200;
+    $maxSize = isset( $_POST['maxSize'] ) ? min( max( 5, intval( $_POST['maxSize'] ) ), 2048 ) : 200;
     $target_folder = isset( $_POST['target_folder'] ) ? mukhlesur_sanitize_target_folder( wp_unslash( $_POST['target_folder'] ) ) : '';
     $offset = isset( $_POST['offset'] ) ? max( 0, intval( $_POST['offset'] ) ) : 0;
     $part_num = isset( $_POST['part_num'] ) ? max( 1, intval( $_POST['part_num'] ) ) : 1;
@@ -570,6 +570,9 @@ function mukhlesur_ajax_download_zip() {
     header('Content-Length: ' . filesize($file_path));
     
     // Clean all output buffers before sending file to prevent memory exhaustion
+    if ( function_exists( 'set_time_limit' ) ) {
+        @set_time_limit( 0 );
+    }
     if (ob_get_level()) {
         while (ob_get_level() > 0) {
             ob_end_clean();
