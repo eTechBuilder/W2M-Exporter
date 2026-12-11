@@ -43,6 +43,20 @@ class Mukhlesur_DB_Exporter {
         }
     }
     
+    /**
+     * Redirect targets must be http(s) URLs or scheme-less paths. javascript:, data:, vbscript: etc. are dropped.
+     */
+    private static function safe_redirect_target( $target ) {
+        $target = trim( preg_replace( '/[\x00-\x1f\x7f]+/', '', (string) $target ) );
+        if ( $target === '' || $target[0] === '\\' ) {
+            return '';
+        }
+        if ( preg_match( '/^[a-zA-Z][a-zA-Z0-9+\-.]*:/', $target ) && ! preg_match( '#^https?://#i', $target ) ) {
+            return '';
+        }
+        return $target;
+    }
+    
     public function process() {
         global $wpdb;
 
@@ -506,7 +520,7 @@ class Mukhlesur_DB_Exporter {
                     if ( empty($rows) ) break;
                     foreach ($rows as $r) {
                         $src = '/' . ltrim(trim((string)$r->url), '/');
-                        $tgt = trim((string)$r->action_data);
+                        $tgt = self::safe_redirect_target( $r->action_data );
                         $key = md5($src);
                         if ($src && $tgt && !isset($seen_sources[$key])) {
                             $seen_sources[$key] = true;
@@ -538,7 +552,7 @@ class Mukhlesur_DB_Exporter {
                     ) );
                     if ( empty($rows) ) break;
                     foreach ($rows as $r) {
-                        $tgt = trim((string)$r->url_to);
+                        $tgt = self::safe_redirect_target( $r->url_to );
                         if (empty($tgt)) continue;
                         $sources = @unserialize($r->sources, ['allowed_classes' => false]);
                         if (is_array($sources)) {

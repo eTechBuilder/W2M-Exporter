@@ -615,8 +615,10 @@ jQuery(document).ready(function($) {
         ajaxPostWithRetry(payload, function(response) {
             if (response.success) {
                 let data = response.data;
+                config.skipped = (config.skipped || 0) + (parseInt(data.skipped, 10) || 0);
+                let skippedNote = config.skipped > 0 ? ' | ' + config.skipped + ' skipped' : '';
                 
-                $('#media-prog-text-' + progId).text(data.processed + ' / ' + data.total + ' | Processing...').css('color', '#2271b1');
+                $('#media-prog-text-' + progId).text(data.processed + ' / ' + data.total + skippedNote + ' | Processing...').css('color', '#2271b1');
                 
                 let percent = 0;
                 if (data.total > 0) percent = (data.processed / data.total) * 100;
@@ -627,6 +629,9 @@ jQuery(document).ready(function($) {
                     doMediaChunk(data.processed, config, btn, progId);
                 } else {
                     clearMediaProgress(config.batch_id, config.filterType, config.filterVal);
+                    if (config.skipped > 0) {
+                        alert('Note: ' + config.skipped + ' media file(s) were missing, unreadable or outside the uploads folder and were NOT exported.');
+                    }
                     $('#media-prog-text-' + progId).text(data.total + ' / ' + data.total + ' | Zipping...').css('color', '#f0b849');
                     // Automatically generate zip for this specific media folder
                     let filterValStr = String(config.filterVal || '');

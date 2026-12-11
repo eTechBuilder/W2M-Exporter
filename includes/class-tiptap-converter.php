@@ -10,6 +10,12 @@ class Mukhlesur_TipTap_Converter {
             return array( 'type' => 'doc', 'content' => array() );
         }
         
+        // Remove document-level tags that legacy/pasted content may carry (a stray </body> or </html>
+        // would otherwise close the wrapper early and silently drop the rest of the post)
+        $html = preg_replace( '#<head\b[^>]*>.*?</head>#is', '', $html );
+        $html = preg_replace( '#<!DOCTYPE[^>]*>#i', '', $html );
+        $html = preg_replace( '#</?(?:html|body|head)\b[^>]*>#i', '', $html );
+
         // Wrap in <body> so stray closing </div> tags in legacy WP posts never truncate remaining content
         $wrapped_html = '<?xml encoding="utf-8" ?><html><body>' . $html . '</body></html>';
         
@@ -35,8 +41,13 @@ class Mukhlesur_TipTap_Converter {
     }
 
     private static function sanitize_url( $url, $allowed_schemes = array( 'http', 'https' ) ) {
-        $url = trim( (string) $url );
+        // Browsers ignore tabs/newlines/control chars inside a URL (e.g. "java\nscript:"), so strip them first
+        $url = trim( preg_replace( '/[\x00-\x1f\x7f]+/', '', (string) $url ) );
         if ( $url === '' ) {
+            return '';
+        }
+        // A leading backslash is treated like "//" by browsers
+        if ( $url[0] === '\\' ) {
             return '';
         }
         // Preserve Mukhlesur media token paths (e.g. MUKHLESUR_R2_URL/media/...)
@@ -50,9 +61,35 @@ class Mukhlesur_TipTap_Converter {
             }
             return $url;
         }
-        // Reject dangerous schemes (javascript:, data:, vbscript:) completely
+        // Anything with a scheme (javascript:, data:, vbscript:, ...) must be in the allowed list
         if ( preg_match( '/^[a-zA-Z][a-zA-Z0-9+\-.]*:/', $url ) ) {
             return esc_url_raw( $url, $allowed_schemes );
+        }
+        // Scheme-less relative URL (wp-content/uploads/x.jpg, post-slug/, ?p=12): safe, keep it
+        return $url;
+    }
+
+    /**
+     * Pick the real image URL: lazy-load plugins keep it in data-src / data-lazy-src / data-original
+     * (src is then a data: placeholder), and srcset is the last resort.
+     */
+    private static function resolve_image_src( $img ) {
+        $candidates = array( 'data-src', 'data-lazy-src', 'data-original', 'src' );
+        foreach ( $candidates as $attr ) {
+            $val = self::sanitize_url( $img->getAttribute( $attr ), array( 'http', 'https' ) );
+            if ( $val !== '' ) {
+                return $val;
+            }
+        }
+        foreach ( array( 'srcset', 'data-srcset', 'data-lazy-srcset' ) as $attr ) {
+            $set = trim( (string) $img->getAttribute( $attr ) );
+            if ( $set !== '' ) {
+                $first = preg_split( '/\s+/', trim( explode( ',', $set )[0] ) );
+                $val   = self::sanitize_url( $first[0] ?? '', array( 'http', 'https' ) );
+                if ( $val !== '' ) {
+                    return $val;
+                }
+            }
         }
         return '';
     }
@@ -230,7 +267,7 @@ class Mukhlesur_TipTap_Converter {
                         $node_data = array( 'type' => 'horizontalRule' );
                         break;
                     case 'img':
-                        $src = self::sanitize_url( $child->getAttribute('src'), array('http', 'https') );
+                        $src = self::resolve_image_src( $child );
                         if ( $src !== '' ) {
                             $node_data = array(
                                 'type' => 'image',

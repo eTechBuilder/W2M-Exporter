@@ -3,7 +3,7 @@
  * Plugin Name: W2M Exporter
  * Plugin URI: https://etechbuilder.com/
  * Description: Export WordPress posts, terms, and media directly to Mukhlesur CMS (D1 & R2) format. Optimized for shared hosting via AJAX chunking.
- * Version: 2.2.8
+ * Version: 2.2.9
  * Requires at least: 5.6
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit; // Exit if accessed directly.
 }
 
-define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.8' );
+define( 'MUKHLESUR_EXPORTER_VERSION', '2.2.9' );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MUKHLESUR_EXPORTER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'MUKHLESUR_MEDIA_TOKEN', 'MUKHLESUR_R2_URL' );
@@ -90,16 +90,21 @@ add_action( 'mukhlesur_cleanup_cron', 'mukhlesur_do_cleanup' );
 function mukhlesur_do_cleanup() {
     $upload_dir = wp_upload_dir();
     $export_dir = $upload_dir['basedir'] . '/mukhlesur_export';
-    $private_export_dir = mukhlesur_get_private_exports_root();
+    // Never create the vault from cron; only use it if it already exists
+    $private_export_dir = mukhlesur_get_private_exports_root( false );
     $legacy_private_dir = WP_CONTENT_DIR . '/mukhlesur_private_exports';
-    
+
     $now = time();
     $seventy_two_hours = 72 * 3600;
-    
+
     // Symlink-safe recursive directory delete (never follows symlinks to external files)
     $delete_dir = 'mukhlesur_delete_dir_safely';
 
-    $cleanup_dirs = array( $export_dir, $private_export_dir, $legacy_private_dir );
+    $zips_dirs = array( $legacy_private_dir . '/zips' );
+    if ( ! empty( $private_export_dir ) ) {
+        array_unshift( $zips_dirs, $private_export_dir . '/zips' );
+    }
+    $cleanup_dirs = array_values( array_filter( array( $export_dir, $private_export_dir, $legacy_private_dir ) ) );
     foreach ( $cleanup_dirs as $scan_dir ) {
         if ( ! file_exists( $scan_dir ) ) continue;
         $directories = glob( $scan_dir . '/*', GLOB_ONLYDIR );
@@ -107,13 +112,16 @@ function mukhlesur_do_cleanup() {
             foreach ( $directories as $dir ) {
                 $batch_id = basename($dir);
                 if ( $batch_id === 'zips' ) continue;
-                if ( $now - filemtime( $dir ) >= $seventy_two_hours ) {
+                // Use the latest activity (manifest / media map are updated in place, which does not touch the dir mtime)
+                if ( $now - mukhlesur_get_batch_last_activity( $dir ) >= $seventy_two_hours ) {
                     $delete_dir($dir);
                     $delete_dir($export_dir . '/' . $batch_id);
-                    $delete_dir($private_export_dir . '/' . $batch_id);
+                    if ( ! empty( $private_export_dir ) ) {
+                        $delete_dir($private_export_dir . '/' . $batch_id);
+                    }
                     $delete_dir($legacy_private_dir . '/' . $batch_id);
-                    
-                    foreach ( array( $private_export_dir . '/zips', $legacy_private_dir . '/zips' ) as $zips_dir ) {
+
+                    foreach ( $zips_dirs as $zips_dir ) {
                         $glob_dir = str_replace('\\', '/', $zips_dir);
                         $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');
                         if ( !empty($zip_files) ) {
@@ -128,10 +136,10 @@ function mukhlesur_do_cleanup() {
     }
 
     // Independently clean up any orphan ZIPs older than 72 hours by their own filemtime
-    foreach ( array( $private_export_dir . '/zips', $legacy_private_dir . '/zips' ) as $zips_dir ) {
+    foreach ( $zips_dirs as $zips_dir ) {
         if ( file_exists( $zips_dir ) ) {
             $glob_dir = str_replace('\\', '/', $zips_dir);
-            $all_zips = glob( $glob_dir . '/*.zip' );
+            $all_zips = array_merge( (array) glob( $glob_dir . '/*.zip' ), (array) glob( $glob_dir . '/*.lock' ) );
             if ( ! empty( $all_zips ) ) {
                 foreach ( $all_zips as $zip_file ) {
                     if ( is_file( $zip_file ) && ! is_link( $zip_file ) && ( $now - @filemtime( $zip_file ) >= $seventy_two_hours ) ) {
@@ -141,6 +149,20 @@ function mukhlesur_do_cleanup() {
             }
         }
     }
+}
+
+/**
+ * Latest activity time of a batch directory.
+ * Manifest and media map are rewritten without changing the directory mtime, so check them too.
+ */
+function mukhlesur_get_batch_last_activity( $dir ) {
+    $t = (int) @filemtime( $dir );
+    foreach ( array( '/manifest.json', '/media_map.json' ) as $f ) {
+        if ( file_exists( $dir . $f ) ) {
+            $t = max( $t, (int) @filemtime( $dir . $f ) );
+        }
+    }
+    return $t;
 }
 
 function mukhlesur_write_file_atomically( $target_path, $content ) {
@@ -211,33 +233,64 @@ function mukhlesur_is_outside_web_root( $dir ) {
     return strpos( $clean_dir . DIRECTORY_SEPARATOR, $clean_doc . DIRECTORY_SEPARATOR ) !== 0;
 }
 
-function mukhlesur_get_private_exports_root() {
+/**
+ * Returns the vault root path. With $create = false it never creates or persists anything
+ * (used by cron) and returns '' when no vault exists yet.
+ */
+function mukhlesur_get_private_exports_root( $create = true ) {
+    global $wpdb;
+    $name_re     = '/^mukhlesur_vault_[a-f0-9]{24}$/';
     $folder_name = get_option( 'mukhlesur_vault_dir_name', '' );
-    if ( empty( $folder_name ) || ! preg_match( '/^mukhlesur_vault_[a-f0-9]{24}$/', $folder_name ) ) {
+
+    if ( empty( $folder_name ) || ! preg_match( $name_re, $folder_name ) ) {
+        if ( ! $create ) {
+            return '';
+        }
         try {
             $rand = bin2hex( random_bytes( 12 ) );
         } catch ( Exception $e ) {
             $rand = substr( md5( wp_generate_password( 32, true, true ) . microtime( true ) ), 0, 24 );
         }
-        $folder_name = 'mukhlesur_vault_' . $rand;
-        update_option( 'mukhlesur_vault_dir_name', $folder_name, false );
+        $candidate = 'mukhlesur_vault_' . $rand;
+        // add_option() is atomic: only one of several parallel first-load requests wins
+        if ( add_option( 'mukhlesur_vault_dir_name', $candidate, '', 'no' ) ) {
+            $folder_name = $candidate;
+        } else {
+            $existing = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'mukhlesur_vault_dir_name' ) );
+            if ( ! empty( $existing ) && preg_match( $name_re, $existing ) ) {
+                $folder_name = $existing;
+            } else {
+                update_option( 'mukhlesur_vault_dir_name', $candidate, false );
+                $folder_name = $candidate;
+            }
+        }
     }
 
     // Reuse persisted vault path to prevent orphaning existing batches if permissions fluctuate
     $persisted_path = get_option( 'mukhlesur_vault_base_path', '' );
     if ( ! empty( $persisted_path ) && basename( $persisted_path ) === $folder_name && @is_dir( $persisted_path ) && @is_writable( $persisted_path ) ) {
-        mukhlesur_protect_directory( $persisted_path );
+        if ( $create ) {
+            mukhlesur_protect_directory( $persisted_path );
+        }
         return $persisted_path;
     }
 
-    // Prefer outside web root only when genuinely outside DOCUMENT_ROOT
-    $parent_root = dirname( rtrim( ABSPATH, '/\\' ) );
-    if ( ! empty( $parent_root ) && @is_dir( $parent_root ) && @is_writable( $parent_root ) && mukhlesur_is_outside_web_root( $parent_root ) ) {
-        $outside_vault = $parent_root . '/' . $folder_name;
-        if ( ( file_exists( $outside_vault ) || @wp_mkdir_p( $outside_vault ) ) && @is_writable( $outside_vault ) ) {
-            mukhlesur_protect_directory( $outside_vault );
-            update_option( 'mukhlesur_vault_base_path', $outside_vault, false );
-            return $outside_vault;
+    if ( ! $create ) {
+        return '';
+    }
+
+    // Outside/inside web root can only be decided reliably when DOCUMENT_ROOT is known (not in CLI/cron)
+    $has_docroot = ! empty( $_SERVER['DOCUMENT_ROOT'] );
+
+    if ( $has_docroot ) {
+        $parent_root = dirname( rtrim( ABSPATH, '/\\' ) );
+        if ( ! empty( $parent_root ) && @is_dir( $parent_root ) && @is_writable( $parent_root ) && mukhlesur_is_outside_web_root( $parent_root ) ) {
+            $outside_vault = $parent_root . '/' . $folder_name;
+            if ( ( file_exists( $outside_vault ) || @wp_mkdir_p( $outside_vault ) ) && @is_writable( $outside_vault ) ) {
+                mukhlesur_protect_directory( $outside_vault );
+                update_option( 'mukhlesur_vault_base_path', $outside_vault, false );
+                return $outside_vault;
+            }
         }
     }
 
@@ -250,7 +303,9 @@ function mukhlesur_get_private_exports_root() {
         return '';
     }
     mukhlesur_protect_directory( $vault_dir );
-    update_option( 'mukhlesur_vault_base_path', $vault_dir, false );
+    if ( $has_docroot ) {
+        update_option( 'mukhlesur_vault_base_path', $vault_dir, false );
+    }
     return $vault_dir;
 }
 
@@ -280,7 +335,9 @@ function mukhlesur_delete_dir_safely( $dir ) {
 
 // --- Security Helpers ---
 function mukhlesur_sanitize_batch_id( $id ) {
-    return preg_replace( '/[^a-zA-Z0-9_\-]/', '', $id );
+    $id = preg_replace( '/[^a-zA-Z0-9_\-]/', '', (string) $id );
+    // "zips" is the reserved ZIP storage folder and can never be a batch
+    return ( strtolower( $id ) === 'zips' ) ? '' : $id;
 }
 
 function mukhlesur_sanitize_target_folder( $folder ) {

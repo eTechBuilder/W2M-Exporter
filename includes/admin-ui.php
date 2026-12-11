@@ -22,7 +22,7 @@ $mukhlesur_show_nginx_notice = $mukhlesur_is_nginx && ! empty( $mukhlesur_vault_
     <?php if ( $mukhlesur_show_nginx_notice ) : ?>
         <div class="notice notice-warning" style="margin: 10px 0 15px;">
             <p><strong>Nginx Security Notice:</strong> Your server uses Nginx (where <code>.htaccess</code> does not apply) and the export vault is inside the web root. Add this rule to your Nginx server block for full HTTP protection:<br>
-            <code>location ~* /mukhlesur_vault_ { deny all; return 403; }</code></p>
+            <code><?php echo esc_html( 'location ^~ ' . rtrim( (string) wp_parse_url( content_url(), PHP_URL_PATH ), '/' ) . '/mukhlesur_vault_ { deny all; return 403; }' ); ?></code></p>
         </div>
     <?php endif; ?>
 

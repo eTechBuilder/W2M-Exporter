@@ -107,6 +107,7 @@ class Mukhlesur_Media_Processor {
         $map_file = $this->export_dir . '/media_map.json';
         $new_media_map_entries = array();
         
+        $skipped = 0;
         $upload_dir_info = wp_upload_dir();
         $uploads_basedir = ! empty( $upload_dir_info['basedir'] ) ? $upload_dir_info['basedir'] : '';
 
@@ -164,6 +165,7 @@ class Mukhlesur_Media_Processor {
                 }
 
                 if ( ! $file_saved ) {
+                    $skipped++;
                     continue; // Do not add missing/failed files to media_map.json
                 }
                 
@@ -185,6 +187,8 @@ class Mukhlesur_Media_Processor {
                         $new_media_map_entries[$unscaled_url] = $folder_path . '/' . $new_name;
                     }
                 }
+            } else {
+                $skipped++; // missing on disk, or outside the uploads folder
             }
         }
         
@@ -326,7 +330,8 @@ class Mukhlesur_Media_Processor {
         return array(
             'processed' => $processed,
             'total'     => intval( $total ),
-            'is_done'   => $is_done
+            'is_done'   => $is_done,
+            'skipped'   => $skipped
         );
     }
 }

@@ -13,45 +13,61 @@ function mukhlesur_check_ajax_security() {
 
 // Private Manifest Path Helper
 function mukhlesur_get_private_batch_dir( $batch_id ) {
-    return mukhlesur_get_private_exports_root() . '/' . $batch_id;
+    $root = mukhlesur_get_private_exports_root();
+    // Fail closed: never build a path relative to the filesystem root
+    if ( $root === '' || $batch_id === '' ) {
+        return '';
+    }
+    return $root . '/' . $batch_id;
 }
 
-// Centralized Manifest State Updater (with flock protection)
+// Locked + atomic read-modify-write of manifest.json.
+// A separate lock file is used so the manifest itself can be replaced atomically via rename().
+function mukhlesur_manifest_mutate( $batch_id, $callback ) {
+    if ( empty( $batch_id ) ) return false;
+    $batch_dir = mukhlesur_get_private_batch_dir( $batch_id );
+    if ( empty( $batch_dir ) ) return false;
+    $manifest_path = $batch_dir . '/manifest.json';
+    if ( ! file_exists( $manifest_path ) ) return false;
+
+    $lock_fp = @fopen( $batch_dir . '/manifest.lock', 'c' );
+    if ( ! is_resource( $lock_fp ) ) return false;
+
+    $ok = false;
+    if ( @flock( $lock_fp, LOCK_EX ) ) {
+        clearstatcache( true, $manifest_path );
+        $raw  = @file_get_contents( $manifest_path );
+        $data = $raw ? json_decode( $raw, true ) : null;
+        if ( is_array( $data ) ) {
+            $data = call_user_func( $callback, $data );
+            if ( is_array( $data ) ) {
+                $encoded = wp_json_encode( $data, JSON_PRETTY_PRINT );
+                $ok = ( $encoded !== false && mukhlesur_write_file_atomically( $manifest_path, $encoded ) );
+            }
+        }
+        @flock( $lock_fp, LOCK_UN );
+    }
+    @fclose( $lock_fp );
+    return $ok;
+}
+
+// Centralized Manifest State Updater (locked, atomic)
 function mukhlesur_update_manifest_state($batch_id, $item_key, $status, $extra_data = array()) {
     if (empty($batch_id) || empty($item_key)) return;
-    $manifest_path = mukhlesur_get_private_batch_dir($batch_id) . '/manifest.json';
-    if (file_exists($manifest_path)) {
-        $fp = @fopen($manifest_path, 'r+');
-        if (!is_resource($fp)) return;
-        if (@flock($fp, LOCK_EX)) {
-            $raw = stream_get_contents($fp);
-            $manifest_data = $raw ? json_decode($raw, true) : null;
-            if (is_array($manifest_data)) {
-                if (!isset($manifest_data['items'])) {
-                    $manifest_data['items'] = array();
-                }
-                if (!isset($manifest_data['items'][$item_key])) {
-                    $manifest_data['items'][$item_key] = array();
-                }
-                $manifest_data['items'][$item_key]['status'] = $status;
-                $manifest_data['items'][$item_key]['updated_at'] = current_time('mysql');
-                if (!empty($extra_data)) {
-                    $manifest_data['items'][$item_key] = array_merge($manifest_data['items'][$item_key], $extra_data);
-                }
-                $encoded = wp_json_encode($manifest_data, JSON_PRETTY_PRINT);
-                if ($encoded !== false && ftruncate($fp, 0) !== false) {
-                    rewind($fp);
-                    $expected_len = strlen($encoded);
-                    $written = fwrite($fp, $encoded);
-                    if ($written !== false && $written === $expected_len) {
-                        @fflush($fp);
-                    }
-                }
-            }
-            @flock($fp, LOCK_UN);
+    mukhlesur_manifest_mutate( $batch_id, function( $manifest_data ) use ( $item_key, $status, $extra_data ) {
+        if ( ! isset( $manifest_data['items'] ) || ! is_array( $manifest_data['items'] ) ) {
+            $manifest_data['items'] = array();
         }
-        @fclose($fp);
-    }
+        if ( ! isset( $manifest_data['items'][$item_key] ) ) {
+            $manifest_data['items'][$item_key] = array();
+        }
+        $manifest_data['items'][$item_key]['status'] = $status;
+        $manifest_data['items'][$item_key]['updated_at'] = current_time('mysql');
+        if ( ! empty( $extra_data ) ) {
+            $manifest_data['items'][$item_key] = array_merge( $manifest_data['items'][$item_key], $extra_data );
+        }
+        return $manifest_data;
+    } );
 }
 
 // Deprecated: Cache Users logic removed to prevent memory limit crash on Massive Enterprise sites
@@ -117,10 +133,14 @@ function mukhlesur_ajax_get_media_stats() {
     $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : 'default';
     if ( empty($batch_id) ) $batch_id = 'default';
     
-    $zips_dir = mukhlesur_get_private_exports_root() . '/zips';
+    $vault_root = mukhlesur_get_private_exports_root();
+    $zips_dir = $vault_root !== '' ? $vault_root . '/zips' : '';
     
     // Helper to check for zips
     $check_zips = function($target_folder) use ($zips_dir, $batch_id) {
+        if ($zips_dir === '') {
+            return array('is_zipped' => false, 'zip_urls' => array());
+        }
         $safe_name = empty($target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
         $glob_dir = str_replace('\\', '/', $zips_dir);
         $zip_files = glob($glob_dir . '/' . $batch_id . '_' . $safe_name . '_part*.zip');
@@ -266,41 +286,39 @@ function mukhlesur_ajax_generate_zip() {
     }
     
     if ( is_array($result) ) {
-        // Manually read and deep-merge raw_files to prevent shallow overwrite and duplicates
-        $manifest_path = mukhlesur_get_private_batch_dir($batch_id) . '/manifest.json';
-        $existing_raw_files = array();
-        
-        if (file_exists($manifest_path)) {
-            $manifest_data = json_decode(file_get_contents($manifest_path), true);
-            if (isset($manifest_data['items'][$target_folder]['raw_files'])) {
-                $existing_raw_files = $manifest_data['items'][$target_folder]['raw_files'];
-            }
-        }
-        
-        $merged_files = array();
-        foreach ($existing_raw_files as $f) {
-            if (isset($f['file'])) {
-                $merged_files[$f['file']] = $f;
-            }
-        }
-        
-        if (!empty($result['raw_files'])) {
-            foreach ($result['raw_files'] as $f) {
-                if (isset($f['file'])) {
-                    $merged_files[$f['file']] = $f;
-                }
-            }
-        }
-        
-        $final_raw_files = array_values($merged_files);
         $status = ( !empty($result['is_done']) && !empty($result['zip_urls']) ) ? 'compressed' : ( !empty($result['is_done']) ? 'empty' : 'processing' );
-        $extra_data = array('raw_files' => $final_raw_files);
-        
-        if (!empty($result['zip_urls'])) {
-            $extra_data['chunks'] = $result['zip_urls'];
+        $new_raw_files = !empty($result['raw_files']) ? $result['raw_files'] : array();
+        $new_chunks    = !empty($result['zip_urls']) ? $result['zip_urls'] : null;
+
+        // Deep-merge raw_files inside the manifest lock to prevent lost updates and duplicates
+        if ( $target_folder !== '' ) {
+            mukhlesur_manifest_mutate( $batch_id, function( $manifest_data ) use ( $target_folder, $status, $new_raw_files, $new_chunks ) {
+                if ( ! isset( $manifest_data['items'] ) || ! is_array( $manifest_data['items'] ) ) {
+                    $manifest_data['items'] = array();
+                }
+                $item = isset( $manifest_data['items'][$target_folder] ) && is_array( $manifest_data['items'][$target_folder] ) ? $manifest_data['items'][$target_folder] : array();
+                $merged_files = array();
+                $existing = isset( $item['raw_files'] ) && is_array( $item['raw_files'] ) ? $item['raw_files'] : array();
+                foreach ( $existing as $f ) {
+                    if ( isset( $f['file'] ) ) {
+                        $merged_files[$f['file']] = $f;
+                    }
+                }
+                foreach ( $new_raw_files as $f ) {
+                    if ( isset( $f['file'] ) ) {
+                        $merged_files[$f['file']] = $f;
+                    }
+                }
+                $item['raw_files']  = array_values( $merged_files );
+                $item['status']     = $status;
+                $item['updated_at'] = current_time('mysql');
+                if ( $new_chunks !== null ) {
+                    $item['chunks'] = $new_chunks;
+                }
+                $manifest_data['items'][$target_folder] = $item;
+                return $manifest_data;
+            } );
         }
-        
-        mukhlesur_update_manifest_state($batch_id, $target_folder, $status, $extra_data);
         
         wp_send_json_success( $result );
     } else {
@@ -341,9 +359,13 @@ function mukhlesur_ajax_check_existing_zips() {
     if ( empty($batch_id) ) $batch_id = 'default';
     
     $upload_dir = wp_upload_dir();
-    $base_export_dir = mukhlesur_get_private_exports_root() . '/zips';
+    $vault_root = mukhlesur_get_private_exports_root();
+    $base_export_dir = $vault_root !== '' ? $vault_root . '/zips' : '';
     
     $check_zips = function($target_folder) use ($base_export_dir, $batch_id) {
+        if ($base_export_dir === '') {
+            return array('is_zipped' => false, 'zip_urls' => array());
+        }
         $safe_name = empty($target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
         $glob_dir = str_replace('\\', '/', $base_export_dir);
         clearstatcache();
@@ -379,7 +401,11 @@ function mukhlesur_ajax_init_manifest() {
     mukhlesur_check_ajax_security();
     
     $batch_id = isset( $_POST['batch_id'] ) ? mukhlesur_sanitize_batch_id( $_POST['batch_id'] ) : '';
-    $config_json = isset( $_POST['config'] ) ? stripslashes($_POST['config']) : '{}';
+    $config_json = isset( $_POST['config'] ) ? wp_unslash( $_POST['config'] ) : '{}';
+    $config = ( is_string( $config_json ) && strlen( $config_json ) <= 20000 ) ? json_decode( $config_json, true ) : null;
+    if ( ! is_array( $config ) ) {
+        $config = array();
+    }
     
     if ( empty( $batch_id ) ) {
         wp_send_json_error( 'No batch ID' );
@@ -404,7 +430,7 @@ function mukhlesur_ajax_init_manifest() {
     if ( ! file_exists( $manifest_path ) ) {
         $initial_state = array(
             'batch_id' => $batch_id,
-            'config' => json_decode($config_json, true),
+            'config' => $config,
             'created_at' => current_time('mysql'),
             'status' => 'pending',
             'items' => array()
@@ -471,7 +497,11 @@ function mukhlesur_ajax_delete_zip() {
         wp_send_json_error( 'Invalid request' );
     }
     
-    $base_export_dir = mukhlesur_get_private_exports_root() . '/zips';
+    $vault_root = mukhlesur_get_private_exports_root();
+    if ( $vault_root === '' ) {
+        wp_send_json_error( 'Export vault directory is not available.' );
+    }
+    $base_export_dir = $vault_root . '/zips';
     $safe_name = preg_replace('/[^a-zA-Z0-9]+/', '_', trim($target_folder, '/'));
     
     // Delete actual files
@@ -502,9 +532,14 @@ function mukhlesur_ajax_delete_entire_batch() {
         wp_send_json_error( 'Invalid request' );
     }
     
+    $vault_root = mukhlesur_get_private_exports_root();
+    $private_batch_dir = mukhlesur_get_private_batch_dir( $batch_id );
+    if ( $vault_root === '' || $private_batch_dir === '' ) {
+        // Fail closed: without a valid vault root no path may be built
+        wp_send_json_error( 'Export vault directory is not available.' );
+    }
     $upload_dir = wp_upload_dir();
     $batch_dir = $upload_dir['basedir'] . '/mukhlesur_export/' . $batch_id;
-    $private_batch_dir = mukhlesur_get_private_batch_dir( $batch_id );
     
     if ( function_exists('mukhlesur_delete_dir_safely') ) {
         mukhlesur_delete_dir_safely( $batch_dir );
@@ -512,7 +547,7 @@ function mukhlesur_ajax_delete_entire_batch() {
     }
     
     // Delete all zips for this batch
-    $zips_dir = mukhlesur_get_private_exports_root() . '/zips';
+    $zips_dir = $vault_root . '/zips';
     $glob_dir = str_replace('\\', '/', $zips_dir);
     $zip_files = glob($glob_dir . '/' . $batch_id . '_*.zip');
     if ( !empty($zip_files) ) {
@@ -536,14 +571,18 @@ function mukhlesur_ajax_download_zip() {
     $batch_id = isset( $_GET['batch_id'] ) ? mukhlesur_sanitize_batch_id( wp_unslash( $_GET['batch_id'] ) ) : '';
     $file = isset( $_GET['file'] ) ? sanitize_file_name( wp_unslash( $_GET['file'] ) ) : '';
     
-    if ( empty( $batch_id ) || empty( $file ) ) {
+    if ( empty( $batch_id ) || empty( $file ) || strtolower( pathinfo( $file, PATHINFO_EXTENSION ) ) !== 'zip' ) {
         wp_die( 'Invalid request' );
     }
 
     // File-specific CSRF protection for download links
     check_ajax_referer( 'mukhlesur_dl_' . $batch_id . '_' . $file, '_wpnonce' );
     
-    $zips_dir = mukhlesur_get_private_exports_root() . '/zips';
+    $vault_root = mukhlesur_get_private_exports_root();
+    if ( $vault_root === '' ) {
+        wp_die( 'Export vault directory is not available.' );
+    }
+    $zips_dir = $vault_root . '/zips';
     $file_path = $zips_dir . '/' . $file;
     
     // Ensure the requested file actually belongs to the specified batch_id
@@ -647,6 +686,9 @@ function mukhlesur_ajax_check_media_map() {
     }
 
     $batch_dir = mukhlesur_get_private_batch_dir( $batch_id );
+    if ( $batch_dir === '' ) {
+        wp_send_json_success( array( 'has_media_map' => false ) );
+    }
     $has_map = file_exists( $batch_dir . '/media_map.json' ) || ! empty( glob( $batch_dir . '/media_map.pending.*.json' ) );
     wp_send_json_success( array( 'has_media_map' => $has_map ) );
 }

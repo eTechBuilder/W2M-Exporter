@@ -42,12 +42,67 @@ class Mukhlesur_Zip_Maker {
             $this->target_dir = $this->private_batch_dir;
         }
         
-        if ( !mukhlesur_validate_path_containment($this->target_dir, $private_export_dir) ) {
-            $this->target_dir = ''; // Invalid path, prevent further action
+        if ( file_exists( $this->target_dir ) ) {
+            if ( !mukhlesur_validate_path_containment($this->target_dir, $private_export_dir) ) {
+                $this->target_dir = ''; // Invalid path, prevent further action
+            }
+        } elseif ( strpos( $this->target_folder, '..' ) !== false || strpos( $this->batch_id, '..' ) !== false ) {
+            // Target already zipped and removed: realpath() cannot be used, so only reject traversal
+            $this->target_dir = '';
         }
     }
     
+    /**
+     * Public entry point. Serializes concurrent / retried requests for the same batch+target
+     * with a lock so two requests can never write the same ZIP at once.
+     */
     public function create_zip() {
+        if ( empty( $this->target_dir ) ) {
+            return new WP_Error( 'invalid_target_dir', 'Invalid ZIP target directory.' );
+        }
+        $safe_name = empty($this->target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($this->target_folder, '/'));
+        $lock_path = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '.lock';
+        $lock_fp   = @fopen( $lock_path, 'c' );
+        if ( is_resource( $lock_fp ) ) {
+            @flock( $lock_fp, LOCK_EX );
+        }
+        try {
+            $result = $this->create_zip_locked( $safe_name );
+        } finally {
+            if ( is_resource( $lock_fp ) ) {
+                @flock( $lock_fp, LOCK_UN );
+                @fclose( $lock_fp );
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Returns download info for ZIP parts that already exist for this batch+target.
+     */
+    private function collect_existing_zip_urls( $safe_name ) {
+        $urls  = array();
+        $parts = glob( str_replace( '\\', '/', $this->base_export_dir ) . '/' . $this->batch_id . '_' . $safe_name . '_part*.zip' );
+        if ( empty( $parts ) ) {
+            return $urls;
+        }
+        natsort( $parts );
+        foreach ( $parts as $zfile ) {
+            if ( ! is_file( $zfile ) || is_link( $zfile ) ) continue;
+            $hash = hash_file( 'sha256', $zfile );
+            $size = filesize( $zfile );
+            if ( $hash === false || $size === false ) continue;
+            $dl_nonce = wp_create_nonce( 'mukhlesur_dl_' . $this->batch_id . '_' . basename( $zfile ) );
+            $urls[] = array(
+                'url' => admin_url( 'admin-ajax.php?action=mukhlesur_download_zip&batch_id=' . $this->batch_id . '&file=' . basename( $zfile ) . '&_wpnonce=' . $dl_nonce ),
+                'hash' => $hash,
+                'size_bytes' => $size
+            );
+        }
+        return $urls;
+    }
+
+    private function create_zip_locked( $safe_name ) {
         if ( ! class_exists( 'ZipArchive' ) ) {
             return false;
         }
@@ -59,8 +114,8 @@ class Mukhlesur_Zip_Maker {
             return new WP_Error( 'invalid_target_dir', 'Invalid ZIP target directory.' );
         }
         if ( ! file_exists( $this->target_dir ) ) {
-            // Nothing to zip for this folder
-            return array('is_done' => true, 'zip_urls' => array());
+            // Already zipped (e.g. a retried request after the final chunk finished): return existing parts
+            return array('is_done' => true, 'zip_urls' => $this->collect_existing_zip_urls( $safe_name ));
         }
         
         $zip_urls = array();
@@ -68,8 +123,17 @@ class Mukhlesur_Zip_Maker {
         $current_raw_size = $this->current_raw_size;
         $offset = $this->offset;
         
-        // Sanitize target folder for filename
-        $safe_name = empty($this->target_folder) ? 'full' : preg_replace('/[^a-zA-Z0-9]+/', '_', trim($this->target_folder, '/'));
+        // Fresh run: remove stale parts of an older run so they never show up in the download list
+        if ( $offset === 0 && $part_num === 1 ) {
+            $old_parts = glob( str_replace( '\\', '/', $this->base_export_dir ) . '/' . $this->batch_id . '_' . $safe_name . '_part*.zip' );
+            if ( ! empty( $old_parts ) ) {
+                foreach ( $old_parts as $old_part ) {
+                    if ( is_file( $old_part ) ) {
+                        @unlink( $old_part );
+                    }
+                }
+            }
+        }
         
         $zip = new ZipArchive();
         $zip_filename = $this->base_export_dir . '/' . $this->batch_id . '_' . $safe_name . '_part' . $part_num . '.zip';
@@ -148,14 +212,17 @@ class Mukhlesur_Zip_Maker {
             }
             $relative_path = ltrim( str_replace('\\', '/', $this->target_folder . '/' . substr( $file_path, strlen( $real_target ) + 1 )), '/' );
             
-            if ( ! $zip->addFile( $file_path, $relative_path ) ) {
-                $zip->close();
-                return new WP_Error( 'zip_add_failed', 'Failed to add file to ZIP: ' . basename( $file_path ) );
-            }
-            // Skip wasteful DEFLATE re-compression on already-compressed media files
-            $ext_lower = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
-            if ( in_array( $ext_lower, array( 'webp', 'avif', 'jpg', 'jpeg', 'png', 'gif', 'mp4', 'webm', 'zip' ), true ) && method_exists( $zip, 'setCompressionName' ) ) {
-                $zip->setCompressionName( $relative_path, ZipArchive::CM_STORE );
+            // Idempotent: a retried chunk must never add the same entry twice
+            if ( $zip->locateName( $relative_path ) === false ) {
+                if ( ! $zip->addFile( $file_path, $relative_path ) ) {
+                    $zip->close();
+                    return new WP_Error( 'zip_add_failed', 'Failed to add file to ZIP: ' . basename( $file_path ) );
+                }
+                // Skip wasteful DEFLATE re-compression on already-compressed media files
+                $ext_lower = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
+                if ( in_array( $ext_lower, array( 'webp', 'avif', 'jpg', 'jpeg', 'png', 'gif', 'mp4', 'webm', 'zip' ), true ) && method_exists( $zip, 'setCompressionName' ) ) {
+                    $zip->setCompressionName( $relative_path, ZipArchive::CM_STORE );
+                }
             }
             $current_raw_size += $file_size;
             
